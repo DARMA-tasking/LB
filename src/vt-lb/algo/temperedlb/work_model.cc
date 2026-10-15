@@ -240,9 +240,9 @@ void forEachChangedSharedBlock(
     int const count_before =
       iter == ctx.shared_blocks.end() ? 0 : iter->second.cluster_count;
     bool const removed_here = to_remove.cluster_id != -1 and
-      to_remove.shared_block_bytes_.contains(id);
+      to_remove.shared_block_bytes_.find(id) != to_remove.shared_block_bytes_.end();
     bool const added_here = to_add.cluster_id != -1 and
-      to_add.shared_block_bytes_.contains(id);
+      to_add.shared_block_bytes_.find(id) != to_add.shared_block_bytes_.end();
 
     // A block leaves the rank only when the last cluster referencing it does
     int const count_after =
@@ -262,7 +262,10 @@ void forEachChangedSharedBlock(
   if (to_remove.cluster_id != -1) {
     for (auto const& [id, size] : to_remove.shared_block_bytes_) {
       // Already covered by the add pass
-      if (to_add.cluster_id != -1 and to_add.shared_block_bytes_.contains(id)) {
+      if (
+        to_add.cluster_id != -1 and
+        to_add.shared_block_bytes_.find(id) != to_add.shared_block_bytes_.end()
+      ) {
         continue;
       }
       visit(id, size);
@@ -321,7 +324,7 @@ void forEachChangedSharedBlock(
   // Membership queries rather than a materialised after-set, which would cost
   // a full copy of the cluster set for every candidate
   auto const in_before = [&ctx](int gid) {
-    return ctx.local_clusters.contains(gid);
+    return ctx.local_clusters.find(gid) != ctx.local_clusters.end();
   };
   auto const in_after = [&](int gid) {
     if (to_remove.cluster_id != -1 and gid == to_remove.cluster_id) {
@@ -330,7 +333,7 @@ void forEachChangedSharedBlock(
     if (to_add.cluster_id != -1 and gid == to_add.cluster_id) {
       return true;
     }
-    return ctx.local_clusters.contains(gid);
+    return ctx.local_clusters.find(gid) != ctx.local_clusters.end();
   };
 
   // Adjust compute and intra bytes for add/remove
@@ -409,7 +412,7 @@ void forEachChangedSharedBlock(
   forEachChangedSharedBlock(
     ctx, to_add, to_remove,
     [&](model::SharedBlockType id, model::BytesType size, bool was_present) {
-      if (homed_blocks.contains(id)) {
+      if (homed_blocks.find(id) != homed_blocks.end()) {
         return;
       }
       new_bd.shared_mem_comm += was_present ? -size : size;

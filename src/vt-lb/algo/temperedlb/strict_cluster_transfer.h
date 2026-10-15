@@ -62,8 +62,13 @@
 
 namespace vt_lb::algo::temperedlb {
 
-template <comm::Communicator CommT>
+template <typename CommT>
 struct StrictClusterTransfer {
+  static_assert(
+    comm_traits::CommunicatorTraits<CommT>::is_valid,
+    "CommT must satisfy the communicator interface"
+  );
+
   using ThisType = StrictClusterTransfer<CommT>;
   using HandleType = typename CommT::template HandleType<ThisType>;
 
@@ -403,12 +408,12 @@ struct StrictClusterTransfer {
     }
 
     if (not best.isImproving()) {
-      COMM_LOG(LoadBalancer, normal, "StrictClusterTransfer: no swap candidates\n");
+      COMM_LOG(::comm::util::loadBalancerComponent(), normal, "StrictClusterTransfer: no swap candidates\n");
       return Candidate{};
     }
 
     COMM_LOG(
-      LoadBalancer, normal,
+      ::comm::util::loadBalancerComponent(), normal,
       "StrictClusterTransfer: screened candidate dst_rank={} give_gid={} recv_gid={} "
       "this_work_before={:.2f} this_work_after={:.2f} dst_work_before={:.2f} "
       "dst_work_after={:.2f} improvement={:.2f}\n",
@@ -432,7 +437,7 @@ struct StrictClusterTransfer {
       }
 
       COMM_LOG(
-        LoadBalancer, normal,
+        ::comm::util::loadBalancerComponent(), normal,
         "StrictClusterTransfer: requesting lock for dst_rank={} "
         "anticipated improvement={:.2f}\n",
         best.dst_rank, best.improvement
@@ -446,7 +451,7 @@ struct StrictClusterTransfer {
       // Everyone else finished before our request was answered
       if (active_lock_request_.has_value()) {
         COMM_LOG(
-          LoadBalancer, normal,
+          ::comm::util::loadBalancerComponent(), normal,
           "StrictClusterTransfer: quiesced with a lock request outstanding\n"
         );
         break;
@@ -866,7 +871,8 @@ struct StrictClusterTransfer {
     auto const& this_rank_info = cluster_info_.at(this_rank);
 
     bool contains_cluster =
-      this_rank_info.cluster_summaries.contains(recv_cluster_gid);
+      this_rank_info.cluster_summaries.find(recv_cluster_gid) !=
+      this_rank_info.cluster_summaries.end();
     bool has_cluster_or_null = recv_cluster_gid == -1 || contains_cluster;
     if (!has_cluster_or_null) {
       return false;
@@ -904,7 +910,7 @@ struct StrictClusterTransfer {
     );
 
     COMM_LOG(
-      LoadBalancer, normal,
+      ::comm::util::loadBalancerComponent(), normal,
       "StrictClusterTransfer::acceptIncomingClusterSwap cluster_gid={}, "
       "has_cluster_or_null={}, src={:.2f}->{:.2f}, dst={:.2f}->{:.2f}, accept={}\n",
       recv_cluster_gid, has_cluster_or_null, src_work_before, src_work_after,

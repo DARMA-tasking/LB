@@ -415,7 +415,7 @@ struct TemperedLB final : baselb::BaseLB {
 
         StrictClusterTransfer<CommT> transfer(
           comm_, *phase_data_, config_, clusterer_.get(), global_max_clusters_,
-          info, work_stats
+          info
         );
         transfer.run();
       } else {

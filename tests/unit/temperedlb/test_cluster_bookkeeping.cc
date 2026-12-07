@@ -193,7 +193,7 @@ TEST_F(TestClusterBookkeeping, strict_outgoing_cluster_uses_preswap_summaries) {
 
   PhaseData pd(this_rank);
   StrictClusterTransfer<comm::CommMPI> transfer(
-    comm, pd, config, nullptr, 1000, {{this_rank, info}}, Statistics{}
+    comm, pd, config, nullptr, 1000, {{this_rank, info}}
   );
 
   transfer.outgoingCluster(1, cluster_one);
@@ -215,7 +215,7 @@ TEST_F(TestClusterBookkeeping, strict_incoming_cluster_uses_preswap_summaries) {
 
   PhaseData pd(this_rank);
   StrictClusterTransfer<comm::CommMPI> transfer(
-    comm, pd, config, nullptr, 1000, {{this_rank, info}}, Statistics{}
+    comm, pd, config, nullptr, 1000, {{this_rank, info}}
   );
 
   transfer.incomingCluster(1, cluster_one);
@@ -271,7 +271,7 @@ TEST_F(TestClusterBookkeeping, strict_send_back_of_null_cluster_adds_no_phantom)
   Configuration config;
   PhaseData pd(this_rank);
   StrictClusterTransfer<comm::CommMPI> transfer(
-    comm, pd, config, nullptr, 1000, {{this_rank, info}}, Statistics{}
+    comm, pd, config, nullptr, 1000, {{this_rank, info}}
   );
 
   StrictClusterTransfer<comm::CommMPI>::LockToken token{};
@@ -295,7 +295,7 @@ TEST_F(TestClusterBookkeeping, strict_send_back_restores_a_real_cluster) {
 
   PhaseData pd(this_rank);
   StrictClusterTransfer<comm::CommMPI> transfer(
-    comm, pd, config, nullptr, 1000, {{this_rank, info}}, Statistics{}
+    comm, pd, config, nullptr, 1000, {{this_rank, info}}
   );
 
   StrictClusterTransfer<comm::CommMPI>::LockToken token{};
@@ -318,7 +318,7 @@ TEST_F(TestClusterBookkeeping, strict_finds_a_give_and_take_swap) {
   PhaseData pd(this_rank);
   StrictClusterTransfer<comm::CommMPI> transfer(
     comm, pd, config, nullptr, 1000,
-    {{this_rank, local}, {dst_rank, remote}}, Statistics{}
+    {{this_rank, local}, {dst_rank, remote}}
   );
 
   auto const best = transfer.findBestSwapCandidateForTarget(dst_rank, remote);
@@ -344,7 +344,7 @@ TEST_F(TestClusterBookkeeping, strict_still_takes_a_one_sided_give_when_it_is_be
   PhaseData pd(this_rank);
   StrictClusterTransfer<comm::CommMPI> transfer(
     comm, pd, config, nullptr, 1000,
-    {{this_rank, local}, {dst_rank, remote}}, Statistics{}
+    {{this_rank, local}, {dst_rank, remote}}
   );
 
   auto const best = transfer.findBestSwapCandidateForTarget(dst_rank, remote);
@@ -366,7 +366,7 @@ TEST_F(TestClusterBookkeeping, strict_still_takes_a_one_sided_receive_when_it_is
   PhaseData pd(this_rank);
   StrictClusterTransfer<comm::CommMPI> transfer(
     comm, pd, config, nullptr, 1000,
-    {{this_rank, local}, {dst_rank, remote}}, Statistics{}
+    {{this_rank, local}, {dst_rank, remote}}
   );
 
   auto const best = transfer.findBestSwapCandidateForTarget(dst_rank, remote);
@@ -390,7 +390,7 @@ TEST_F(TestClusterBookkeeping, strict_screen_stops_at_the_first_improving_move) 
   PhaseData pd(this_rank);
   StrictClusterTransfer<comm::CommMPI> transfer(
     comm, pd, config, nullptr, 1000,
-    {{this_rank, local}, {dst_rank, remote}}, Statistics{}
+    {{this_rank, local}, {dst_rank, remote}}
   );
 
   auto const screened = transfer.screenSwapCandidateForTarget(dst_rank, remote);
@@ -418,7 +418,7 @@ TEST_F(TestClusterBookkeeping, strict_screen_finds_a_swap_when_giving_alone_does
   PhaseData pd(this_rank);
   StrictClusterTransfer<comm::CommMPI> transfer(
     comm, pd, config, nullptr, 1000,
-    {{this_rank, local}, {dst_rank, remote}}, Statistics{}
+    {{this_rank, local}, {dst_rank, remote}}
   );
 
   auto const screened = transfer.screenSwapCandidateForTarget(dst_rank, remote);
@@ -439,7 +439,7 @@ TEST_F(TestClusterBookkeeping, strict_reports_no_target_when_nothing_improves) {
   PhaseData pd(this_rank);
   StrictClusterTransfer<comm::CommMPI> transfer(
     comm, pd, config, nullptr, 1000,
-    {{this_rank, local}, {dst_rank, remote}}, Statistics{}
+    {{this_rank, local}, {dst_rank, remote}}
   );
 
   EXPECT_LE(transfer.screenSwapCandidateForTarget(dst_rank, remote).improvement, 0.0);
@@ -464,7 +464,7 @@ TEST_F(TestClusterBookkeeping, strict_run_completes_when_the_locked_rank_decline
   info[1] = makeLoadOnlyRankInfo(this_rank == 0 ? 60.0 : 200.0, {});
 
   StrictClusterTransfer<comm::CommMPI> transfer(
-    comm, pd, config, nullptr, 1000, info, Statistics{}
+    comm, pd, config, nullptr, 1000, info
   );
 
   transfer.run();
@@ -497,7 +497,7 @@ TEST_F(TestClusterBookkeeping, strict_defers_a_grant_while_serving_another_rank)
   info[1] = makeLoadOnlyRankInfo(200.0, {});
 
   StrictClusterTransfer<comm::CommMPI> transfer(
-    comm, pd, config, nullptr, 1000, info, Statistics{}
+    comm, pd, config, nullptr, 1000, info
   );
 
   using Strict = StrictClusterTransfer<comm::CommMPI>;
@@ -571,8 +571,10 @@ struct FixedClusterer : Clusterer {
 // Rank 0 gives its only cluster to an emptier rank 1. Sending the cluster drops
 // it from rank 0's summaries before the transfer completes, so the summary has
 // to be kept aside for rank 0's view of rank 1.
-template <typename TransferT>
-void expectGivenClusterAppearsAtDestination(comm::CommMPI& comm) {
+template <typename TransferT, typename... ExtraArgs>
+void expectGivenClusterAppearsAtDestination(
+  comm::CommMPI& comm, ExtraArgs const&... extra
+) {
   auto const this_rank = comm.getRank();
 
   Configuration config;
@@ -587,12 +589,7 @@ void expectGivenClusterAppearsAtDestination(comm::CommMPI& comm) {
   info[0] = makeLoadOnlyRankInfo(100.0, {{1, 30.0}});
   info[1] = makeLoadOnlyRankInfo(20.0, {});
 
-  // Above average only on rank 0, so the relaxed transfer acts there alone
-  Statistics stats;
-  stats.avg = 60.0;
-  stats.max = 100.0;
-
-  TransferT transfer(comm, pd, config, &clusterer, 1000, info, stats);
+  TransferT transfer(comm, pd, config, &clusterer, 1000, info, extra...);
   transfer.run();
 
   if (this_rank == 0) {
@@ -619,7 +616,13 @@ TEST_F(TestClusterBookkeeping, relaxed_records_the_given_cluster_at_its_destinat
   if (comm.numRanks() != 2) {
     GTEST_SKIP() << "fixture is written for exactly two ranks";
   }
-  expectGivenClusterAppearsAtDestination<RelaxedClusterTransfer<comm::CommMPI>>(comm);
+  // Above average only on rank 0, so the relaxed transfer acts there alone
+  Statistics stats;
+  stats.avg = 60.0;
+  stats.max = 100.0;
+  expectGivenClusterAppearsAtDestination<RelaxedClusterTransfer<comm::CommMPI>>(
+    comm, stats
+  );
 }
 
 } // end namespace vt_lb::tests::unit

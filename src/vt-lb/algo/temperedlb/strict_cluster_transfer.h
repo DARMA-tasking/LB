@@ -46,7 +46,6 @@
 
 #include <vt-lb/algo/temperedlb/transfer.h>
 #include <vt-lb/model/PhaseData.h>
-#include <vt-lb/algo/temperedlb/statistics.h>
 #include <comm/comm/comm_traits.h>
 #include <vt-lb/algo/temperedlb/work_model.h>
 #include <vt-lb/algo/temperedlb/configuration.h>
@@ -77,21 +76,18 @@ struct StrictClusterTransfer {
     Configuration const& config,
     Clusterer* clusterer,
     int global_max_clusters,
-    std::unordered_map<int, RankClusterInfo> const& cluster_info,
-    Statistics stats
+    std::unordered_map<int, RankClusterInfo> const& cluster_info
   ) : comm_(comm.clone()),
       handle_(comm_.template registerInstanceCollective<ThisType>(this)),
       pd_(pd),
       clusterer_(clusterer),
-      global_max_clusters_(global_max_clusters),
       cluster_info_(cluster_info),
-      stats_(stats),
       config_(config)
   {
     if (clusterer_) {
       clusterer_->remapClusterIDs(
         ClusterSummarizerUtil::buildLocalToGlobalClusterIDMap(
-          comm_.getRank(), global_max_clusters_, clusterer_->clusters()
+          comm_.getRank(), global_max_clusters, clusterer_->clusters()
         )
       );
     }
@@ -165,7 +161,6 @@ struct StrictClusterTransfer {
   struct ActiveLockRequest {
     LockToken token = {};
     int target_rank = -1;
-    bool waiting_for_grant = false;
     bool waiting_for_transaction = false;
   };
 
@@ -480,7 +475,7 @@ struct StrictClusterTransfer {
     );
 
     LockToken token{comm_.getRank(), next_lock_sequence_++};
-    active_lock_request_ = ActiveLockRequest{token, dst_rank, true, false};
+    active_lock_request_ = ActiveLockRequest{token, dst_rank, false};
     transaction_status_ = TransactionStatus::Pending;
     handle_[dst_rank].template send<&ThisType::requestLock>(token, priority);
   }
@@ -541,7 +536,6 @@ struct StrictClusterTransfer {
     pending_candidate_ = best;
     // migrateCluster drops the local entry, so keep it for the destination view
     pending_give_summary_ = give_cluster_summary;
-    active_lock_request_->waiting_for_grant = false;
     active_lock_request_->waiting_for_transaction = true;
     transaction_status_ = TransactionStatus::Pending;
 
@@ -935,9 +929,7 @@ private:
   HandleType handle_;
   model::PhaseData& pd_;
   Clusterer* clusterer_ = nullptr;
-  int global_max_clusters_ = 0;
   std::unordered_map<int, RankClusterInfo> cluster_info_;
-  Statistics stats_;
   TransactionStatus transaction_status_ = TransactionStatus::Pending;
   bool is_locked_ = false;
   LockToken current_lock_token_ = {};

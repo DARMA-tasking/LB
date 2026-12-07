@@ -256,24 +256,13 @@ ClusterSummarizer<CommT>::buildClusterSummaries(
 
   // Memory summaries per cluster (only if enabled)
   if (config.hasMemoryInfo()) {
-    // Precompute a full set of task IDs for outside-cluster checks
-    std::unordered_set<model::TaskType> all_tasks;
-    for (auto const& kv : pd.getTasksMap()) {
-      all_tasks.insert(kv.first);
-    }
-
     for (auto const& cl : clusterer_->clusters()) {
       int global_cluster_id = localToGlobalClusterID(cl.id, rank, global_max_clusters_);
       auto& sum = summary_by_global.at(global_cluster_id);
 
-      // Build set of tasks in this cluster
-      std::unordered_set<model::TaskType> cluster_tasks(cl.members.begin(), cl.members.end());
-
       // Initialize maxima and footprint
       model::BytesType max_working_inside = 0;
       model::BytesType max_serialized_inside = 0;
-      model::BytesType max_working_outside = 0;
-      model::BytesType max_serialized_outside = 0;
       model::BytesType total_footprint = 0;
 
       // Collect shared blocks used by cluster tasks
@@ -306,20 +295,6 @@ ClusterSummarizer<CommT>::buildClusterSummaries(
         }
       }
 
-      // Compute max outside values by scanning tasks not in this cluster
-      if (config.hasTaskWorkingMemoryInfo() || config.hasTaskSerializedMemoryInfo()) {
-        for (auto const& kv : pd.getTasksMap()) {
-          auto const& task = kv.second;
-          if (cluster_tasks.find(task.getId()) != cluster_tasks.end()) continue; // skip inside
-          if (config.hasTaskWorkingMemoryInfo()) {
-            max_working_outside = std::max(max_working_outside, task.getMemory().getWorking());
-          }
-          if (config.hasTaskSerializedMemoryInfo()) {
-            max_serialized_outside = std::max(max_serialized_outside, task.getMemory().getSerialized());
-          }
-        }
-      }
-
       // Fill shared_block_bytes_ with sizes
       if (config.hasSharedBlockMemoryInfo()) {
         for (auto const& sb : shared_blocks_in_cluster) {
@@ -332,8 +307,6 @@ ClusterSummarizer<CommT>::buildClusterSummaries(
       // Store computed values on summary
       sum.max_object_working_bytes = max_working_inside;
       sum.max_object_serialized_bytes = max_serialized_inside;
-      sum.max_object_working_bytes_outside = max_working_outside;
-      sum.max_object_serialized_bytes_outside = max_serialized_outside;
       sum.cluster_footprint = total_footprint;
     }
   }
@@ -346,8 +319,8 @@ ClusterSummarizer<CommT>::buildClusterSummaries(
       ::comm::util::loadBalancerComponent(),
       verbose,
       "buildClusterSummaries cluster {} size={} load={:.2f} intra_send={:.2f} intra_recv={:.2f} "
-      "inter_edges={} footprint={:.0f} max_work_in={:.0f} max_work_out={:.0f} "
-      "max_ser_in={:.0f} max_ser_out={:.0f} shared_block_count={}\n",
+      "inter_edges={} footprint={:.0f} max_work={:.0f} max_ser={:.0f} "
+      "shared_block_count={}\n",
       localToGlobalClusterID(cl.id, rank, global_max_clusters_),
       cl.members.size(),
       cl.load,
@@ -356,9 +329,7 @@ ClusterSummarizer<CommT>::buildClusterSummaries(
       sum.inter_edges_.size(),
       sum.cluster_footprint,
       sum.max_object_working_bytes,
-      sum.max_object_working_bytes_outside,
       sum.max_object_serialized_bytes,
-      sum.max_object_serialized_bytes_outside,
       sum.shared_block_bytes_.size()
     );
   }

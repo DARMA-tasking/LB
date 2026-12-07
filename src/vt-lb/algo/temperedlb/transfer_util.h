@@ -85,6 +85,9 @@ struct RankClusterInfo {
   /// Blocks held by tasks that are in no cluster, so they can never leave
   std::unordered_map<model::SharedBlockType, model::BytesType>
     unclustered_shared_blocks;
+  /// Largest working and serialized sizes among tasks in no cluster
+  double unclustered_max_working_bytes = 0.0;
+  double unclustered_max_serialized_bytes = 0.0;
 
   template <typename SerializerT>
   void serialize(SerializerT& s) {
@@ -95,6 +98,8 @@ struct RankClusterInfo {
     s | rank_breakdown;
     s | shared_blocks_homed;
     s | unclustered_shared_blocks;
+    s | unclustered_max_working_bytes;
+    s | unclustered_max_serialized_bytes;
   }
 };
 

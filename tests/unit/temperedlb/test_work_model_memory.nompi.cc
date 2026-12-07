@@ -96,13 +96,16 @@ TEST(TestWorkModelMemory, check_memory_fit_update_uses_rank_budget_and_dedups_sh
   TaskClusterSummaryInfo local_cluster_to_remove;
   local_cluster_to_remove.cluster_id = 1;
   local_cluster_to_remove.cluster_footprint = 60.0;
-  local_cluster_to_remove.max_object_working_bytes_outside = 10.0;
-  local_cluster_to_remove.max_object_serialized_bytes_outside = 10.0;
+  // Holds the rank maxima, so removing it drops them to the other cluster's
+  local_cluster_to_remove.max_object_working_bytes = 40.0;
+  local_cluster_to_remove.max_object_serialized_bytes = 25.0;
   local_cluster_to_remove.shared_block_bytes_ = {{1, 100.0}};
 
   TaskClusterSummaryInfo local_cluster_to_keep;
   local_cluster_to_keep.cluster_id = 2;
   local_cluster_to_keep.cluster_footprint = 20.0;
+  local_cluster_to_keep.max_object_working_bytes = 10.0;
+  local_cluster_to_keep.max_object_serialized_bytes = 10.0;
   local_cluster_to_keep.shared_block_bytes_ = {{2, 40.0}};
 
   rank_info.cluster_summaries.emplace(1, local_cluster_to_remove);
@@ -189,6 +192,114 @@ TEST(TestWorkModelMemory, dropping_one_cluster_keeps_a_block_another_cluster_hol
       config, sole_holder_info, incoming, first_holder
     )
   );
+}
+
+// Receiving without sending anything away keeps every resident task, so the
+// rank's working and serialized maxima must not drop to the incoming cluster's
+TEST(TestWorkModelMemory, receive_only_preserves_resident_memory_maxima) {
+  using namespace vt_lb::model;
+  using namespace vt_lb::algo::temperedlb;
+
+  for (bool const resident_is_pinned : {true, false}) {
+    SCOPED_TRACE(resident_is_pinned ? "pinned resident" : "clustered resident");
+
+    Configuration config;
+    PhaseData pd(0);
+    pd.addTask(Task{1, 0, 0, false, TaskMemory{100.0, 0.0, 20.0}, 1.0});
+
+    RankClusterInfo rank_info;
+    rank_info.rank_available_memory = 120.0;
+    rank_info.rank_breakdown.memory_breakdown =
+      WorkModelCalculator::computeMemoryUsage(config, pd);
+    if (resident_is_pinned) {
+      rank_info.unclustered_max_working_bytes = 100.0;
+      rank_info.unclustered_max_serialized_bytes = 20.0;
+    } else {
+      TaskClusterSummaryInfo resident;
+      resident.cluster_id = 1;
+      resident.max_object_working_bytes = 100.0;
+      resident.max_object_serialized_bytes = 20.0;
+      rank_info.cluster_summaries.emplace(1, resident);
+    }
+
+    TaskClusterSummaryInfo incoming;
+    incoming.cluster_id = 2;
+    incoming.max_object_working_bytes = 10.0;
+    incoming.max_object_serialized_bytes = 5.0;
+    incoming.cluster_footprint = 5.0;
+
+    auto const updated = WorkModelCalculator::computeMemoryUpdateSummary(
+      config, rank_info, incoming, {}
+    );
+
+    pd.addTask(Task{2, 0, 0, true, TaskMemory{10.0, 5.0, 5.0}, 1.0});
+    auto const expected = WorkModelCalculator::computeMemoryUsage(config, pd);
+
+    EXPECT_DOUBLE_EQ(updated.current_memory_usage, 125.0);
+    EXPECT_DOUBLE_EQ(updated.current_memory_usage, expected.current_memory_usage);
+    EXPECT_DOUBLE_EQ(
+      updated.current_max_task_working_bytes,
+      expected.current_max_task_working_bytes
+    );
+    EXPECT_DOUBLE_EQ(
+      updated.current_max_task_serialized_bytes,
+      expected.current_max_task_serialized_bytes
+    );
+    EXPECT_FALSE(
+      WorkModelCalculator::checkMemoryFitUpdate(config, rank_info, incoming, {})
+    );
+
+    rank_info.rank_available_memory = 125.0;
+    EXPECT_TRUE(
+      WorkModelCalculator::checkMemoryFitUpdate(config, rank_info, incoming, {})
+    );
+  }
+}
+
+// A cluster that arrives raises the rank maxima. Sending a different cluster
+// away afterwards must keep them, not fall back to what the rank held before
+// the arrival.
+TEST(TestWorkModelMemory, maxima_account_for_clusters_that_arrived_earlier) {
+  using namespace vt_lb::algo::temperedlb;
+
+  Configuration config;
+  config.work_model_.has_task_footprint_memory_info = false;
+  config.work_model_.has_shared_block_memory_info = false;
+
+  TaskClusterSummaryInfo resident;
+  resident.cluster_id = 1;
+  resident.max_object_working_bytes = 10.0;
+  resident.max_object_serialized_bytes = 10.0;
+
+  RankClusterInfo rank_info;
+  rank_info.rank_available_memory = 1000.0;
+  rank_info.cluster_summaries.emplace(1, resident);
+  rank_info.rank_breakdown.memory_breakdown = MemoryBreakdown{20.0, 10.0, 10.0};
+
+  TaskClusterSummaryInfo arriving;
+  arriving.cluster_id = 2;
+  arriving.max_object_working_bytes = 100.0;
+  arriving.max_object_serialized_bytes = 50.0;
+
+  rank_info.rank_breakdown.memory_breakdown =
+    WorkModelCalculator::computeMemoryUpdateSummary(
+      config, rank_info, arriving, {}
+    );
+  rank_info.cluster_summaries.emplace(2, arriving);
+  EXPECT_DOUBLE_EQ(rank_info.rank_breakdown.memory_breakdown.current_memory_usage, 150.0);
+
+  auto const after_departure = WorkModelCalculator::computeMemoryUpdateSummary(
+    config, rank_info, {}, resident
+  );
+  EXPECT_DOUBLE_EQ(after_departure.current_memory_usage, 150.0);
+  EXPECT_DOUBLE_EQ(after_departure.current_max_task_working_bytes, 100.0);
+  EXPECT_DOUBLE_EQ(after_departure.current_max_task_serialized_bytes, 50.0);
+
+  // Losing the cluster that holds the maxima falls back to the other one
+  auto const after_arrival_leaves = WorkModelCalculator::computeMemoryUpdateSummary(
+    config, rank_info, {}, arriving
+  );
+  EXPECT_DOUBLE_EQ(after_arrival_leaves.current_memory_usage, 20.0);
 }
 
 } // end namespace vt_lb::tests::unit

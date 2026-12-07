@@ -275,10 +275,26 @@ void forEachChangedSharedBlock(
 
 } /* end anon namespace */
 
+void RankTaskMax::add(int gid, double value) {
+  if (value > first) {
+    second = first;
+    first = value;
+    first_gid = gid;
+  } else if (value > second) {
+    second = value;
+  }
+}
+
+double RankTaskMax::excluding(int gid) const {
+  return gid != -1 and gid == first_gid ? second : first;
+}
+
 /*static*/ RankUpdateContext WorkModelCalculator::makeRankUpdateContext(
   RankClusterInfo const& rank_cluster_info
 ) {
   RankUpdateContext ctx;
+  ctx.max_working.add(-1, rank_cluster_info.unclustered_max_working_bytes);
+  ctx.max_serialized.add(-1, rank_cluster_info.unclustered_max_serialized_bytes);
 
   // A block held by an unclustered task never leaves, so seed its count with a
   // reference no cluster departure can take away
@@ -291,6 +307,10 @@ void forEachChangedSharedBlock(
   ctx.local_clusters.reserve(rank_cluster_info.cluster_summaries.size());
   for (auto const& [gid, summary] : rank_cluster_info.cluster_summaries) {
     ctx.local_clusters.insert(summary.cluster_id);
+    ctx.max_working.add(summary.cluster_id, summary.max_object_working_bytes);
+    ctx.max_serialized.add(
+      summary.cluster_id, summary.max_object_serialized_bytes
+    );
     for (auto const& [id, bytes] : summary.shared_block_bytes_) {
       auto& use = ctx.shared_blocks[id];
       use.bytes = bytes;
@@ -540,16 +560,18 @@ void forEachChangedSharedBlock(
   double new_max_working = cur.current_max_task_working_bytes;
   double new_max_serialized = cur.current_max_task_serialized_bytes;
 
+  // Derived from the rank's current clusters, so maxima stay right after
+  // earlier transfers have changed which tasks live here
   if (config.hasTaskWorkingMemoryInfo()) {
     new_max_working = std::max(
-      (double)to_remove.max_object_working_bytes_outside,
+      ctx.max_working.excluding(to_remove.cluster_id),
       (double)to_add.max_object_working_bytes
     );
     updated_usage += (new_max_working - cur.current_max_task_working_bytes);
   }
   if (config.hasTaskSerializedMemoryInfo()) {
     new_max_serialized = std::max(
-      (double)to_remove.max_object_serialized_bytes_outside,
+      ctx.max_serialized.excluding(to_remove.cluster_id),
       (double)to_add.max_object_serialized_bytes
     );
     updated_usage += (new_max_serialized - cur.current_max_task_serialized_bytes);

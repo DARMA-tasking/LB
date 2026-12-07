@@ -164,14 +164,6 @@ struct WorkBreakdown {
 };
 
 /**
- * @struct RankUpdateContext
- *
- * @brief Per-rank state reused across many candidate evaluations
- *
- * These depend only on the rank, not on the clusters being considered, so a
- * swap search builds them once rather than once per candidate.
- */
-/**
  * @struct SharedBlockUse
  *
  * @brief How many local clusters reference a shared block, and its size
@@ -184,11 +176,40 @@ struct SharedBlockUse {
   int cluster_count = 0;
 };
 
+/**
+ * @struct RankTaskMax
+ *
+ * @brief The two largest per-cluster maxima, so one cluster can be excluded
+ */
+struct RankTaskMax {
+  double first = 0.0;
+  double second = 0.0;
+  /// @brief Cluster holding the largest value; -1 for unclustered tasks
+  int first_gid = -1;
+
+  void add(int gid, double value);
+
+  /// @brief The rank's maximum without the given cluster's tasks
+  double excluding(int gid) const;
+};
+
+/**
+ * @struct RankUpdateContext
+ *
+ * @brief Per-rank state reused across many candidate evaluations
+ *
+ * These depend only on the rank, not on the clusters being considered, so a
+ * swap search builds them once rather than once per candidate.
+ */
 struct RankUpdateContext {
   /// @brief Global IDs of the clusters currently on the rank
   std::unordered_set<int> local_clusters;
   /// @brief Shared blocks currently on the rank, with their sizes
   std::unordered_map<model::SharedBlockType, SharedBlockUse> shared_blocks;
+  /// @brief Largest task working size on the rank, by cluster
+  RankTaskMax max_working;
+  /// @brief Largest task serialized size on the rank, by cluster
+  RankTaskMax max_serialized;
 };
 
 /**

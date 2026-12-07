@@ -9,6 +9,7 @@ target=${3:-install}
 # Dependency versions, when fetched via git.
 vt_rev=develop
 checkpoint_rev=develop
+loc_rev=${LOC_REV:-develop}
 comm_rev=${COMM_REV:-develop}
 magistrate_rev=${MAGISTRATE_REV:-develop}
 
@@ -52,6 +53,7 @@ else
     git clone -b "${vt_rev}" --depth 1 https://github.com/DARMA-tasking/vt.git
     cd /vt/lib
     git clone -b "${checkpoint_rev}" --depth 1 https://github.com/DARMA-tasking/checkpoint.git
+    git clone -b "${loc_rev}" --depth 1 https://github.com/DARMA-tasking/loc.git
     cd -
     export VT=$PWD/vt
     export VT_BUILD=${build_dir}/vt

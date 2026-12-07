@@ -51,7 +51,8 @@
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
-#include <unordered_set>
+#include <utility>
+#include <set>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -158,28 +159,37 @@ inline double computeWholeBlockOptimalMaxLoad(
 ) {
   std::sort(block_loads.begin(), block_loads.end(), std::greater<double>());
 
+  // remaining[i] is the total load of blocks i and later
+  std::vector<double> remaining(block_loads.size() + 1, 0.0);
+  for (std::size_t i = block_loads.size(); i-- > 0;) {
+    remaining[i] = remaining[i + 1] + block_loads[i];
+  }
+  double const average_load = remaining[0] / num_ranks;
+
   std::vector<double> rank_loads(num_ranks, 0.0);
   std::vector<int> block_counts(num_ranks, 0);
   double best_max_load = std::numeric_limits<double>::infinity();
 
-  auto assign = [&](auto&& self, std::size_t index) -> void {
+  auto assign = [&](auto&& self, std::size_t index, double cur_max) -> void {
     if (index == block_loads.size()) {
-      best_max_load = std::min(
-        best_max_load, *std::max_element(rank_loads.begin(), rank_loads.end())
-      );
+      best_max_load = std::min(best_max_load, cur_max);
+      return;
+    }
+    // No packing can beat the average, so stop once that cannot improve
+    if (std::max(cur_max, average_load) >= best_max_load) {
       return;
     }
 
-    std::unordered_set<double> seen_rank_loads;
+    // Ranks with equal load and block count are interchangeable
+    std::set<std::pair<double, int>> seen_rank_states;
     auto const block_load = block_loads[index];
     for (int rank = 0; rank < num_ranks; ++rank) {
       if (block_counts[rank] >= max_blocks_per_rank) {
         continue;
       }
-      if (seen_rank_loads.find(rank_loads[rank]) != seen_rank_loads.end()) {
+      if (not seen_rank_states.emplace(rank_loads[rank], block_counts[rank]).second) {
         continue;
       }
-      seen_rank_loads.insert(rank_loads[rank]);
 
       auto const new_load = rank_loads[rank] + block_load;
       if (new_load >= best_max_load) {
@@ -188,13 +198,13 @@ inline double computeWholeBlockOptimalMaxLoad(
 
       rank_loads[rank] = new_load;
       block_counts[rank]++;
-      self(self, index + 1);
+      self(self, index + 1, std::max(cur_max, new_load));
       block_counts[rank]--;
       rank_loads[rank] -= block_load;
     }
   };
 
-  assign(assign, 0);
+  assign(assign, 0, 0.0);
   return best_max_load;
 }
 

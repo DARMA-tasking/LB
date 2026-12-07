@@ -47,7 +47,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
@@ -56,8 +55,9 @@
 #include <vector>
 
 #include <gtest/gtest.h>
-#include <nlohmann-lb/json.hpp>
 #include <fmt/format.h>
+
+#include <vt-lb/input/json_reader.h>
 
 #include "temperedlb/lb_run_helpers.h"
 
@@ -80,52 +80,22 @@ inline std::filesystem::path getToyMemoryProblemDir() {
 inline vt_lb::model::PhaseData loadToyMemoryPhaseData(
   std::filesystem::path const& path, int rank, double rank_memory_limit
 ) {
-  std::ifstream stream(path);
-  if (!stream.is_open()) {
+  // JSONReader only asserts the file opened, so name the missing fixture here
+  if (not std::filesystem::exists(path)) {
     throw std::runtime_error(
-      fmt::format("Failed to open toy memory file {}", path.string())
+      fmt::format("Missing toy memory file {}", path.string())
     );
   }
 
-  nlohmann::json root = nlohmann::json::parse(stream);
-  auto const& tasks = root.at("phases").at(0).at("tasks");
+  vt_lb::input::JSONReader reader(rank);
+  reader.readFile(path.string());
+  auto pd = reader.parse(0);
+  pd->setRank(rank);
 
-  vt_lb::model::PhaseData pd(rank);
-  pd.setRankFootprintBytes(0.0);
-  pd.setRankMaxMemoryAvailable(rank_memory_limit);
-
-  for (auto const& task_json : tasks) {
-    auto const& entity = task_json.at("entity");
-    auto const home_rank = entity.at("home").get<int>();
-
-    vt_lb::model::Task task(
-      static_cast<vt_lb::model::TaskType>(entity.at("id").get<std::int64_t>()),
-      home_rank,
-      task_json.at("node").get<int>(),
-      entity.at("migratable").get<bool>(),
-      vt_lb::model::TaskMemory{},
-      task_json.at("time").get<double>()
-    );
-
-    auto const& user_defined = task_json.at("user_defined");
-    auto const shared_id = static_cast<vt_lb::model::SharedBlockType>(
-      user_defined.at("shared_id").get<std::int64_t>()
-    );
-    auto const shared_bytes = static_cast<vt_lb::model::BytesType>(
-      user_defined.at("shared_bytes").get<double>()
-    );
-
-    task.addSharedBlock(shared_id);
-    if (not pd.hasSharedBlock(shared_id)) {
-      pd.addSharedBlock(
-        vt_lb::model::SharedBlock(shared_id, shared_bytes, home_rank)
-      );
-    }
-
-    pd.addTask(task);
-  }
-
-  return pd;
+  // The budget is sized in whole blocks, so leave out the rank's own working set
+  pd->setRankFootprintBytes(0.0);
+  pd->setRankMaxMemoryAvailable(rank_memory_limit);
+  return std::move(*pd);
 }
 
 inline double computeRankLoad(vt_lb::model::PhaseData const& pd) {

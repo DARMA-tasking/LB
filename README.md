@@ -14,7 +14,7 @@ comm's source tree or use comm's private test files.
 The commands below assume that `LB` and `comm` are cloned next to each other.
 
 ```bash
-git clone https://github.com/DARMA-tasking/comm.git
+git clone -b develop https://github.com/DARMA-tasking/comm.git
 
 cmake -S comm -B comm/build \
   -DCMAKE_BUILD_TYPE=Release \
@@ -23,8 +23,9 @@ cmake -S comm -B comm/build \
 cmake --build comm/build --target install
 ```
 
-`LB` uses `C++20` by default, so communicator implementations are checked
-against the required interface at compile time.
+`LB` uses `C++20` by default. Communicator implementations are checked
+against the required interface at compile time, using concepts under `C++20`
+and equivalent type traits under `C++17`.
 
 ```bash
 cmake -S LB -B LB/build \
@@ -34,10 +35,17 @@ cmake -S LB -B LB/build \
 cmake --build LB/build
 ```
 
-To build without those interface checks on a `C++17` toolchain, add
-`-DCMAKE_CXX_STANDARD=17` when configuring LB:
+To build on a `C++17` toolchain, add `-DCMAKE_CXX_STANDARD=17` when configuring
+LB:
 
 ```bash
+cmake -S comm -B comm/build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$PWD/comm/install" \
+  -Dvt_backend_enabled=OFF \
+  -DCMAKE_CXX_STANDARD=17
+cmake --build comm/build --target install
+
 cmake -S LB -B LB/build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$PWD/comm/install" \

@@ -51,7 +51,7 @@
 #define vt_lb_assert(cond, str)                                      \
   do {                                                               \
     if (!(cond)) {                                                   \
-      COMM_LOG(                                                     \
+      COMM_LOG(                                                      \
         ::comm::util::loadBalancerComponent(), terse,                \
         "Assertion failed: {} \"{}\" at {}:{} in function {}\n",     \
         #cond, str, __FILE__, __LINE__, __func__                     \

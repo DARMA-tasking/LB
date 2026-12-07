@@ -266,6 +266,7 @@ struct RelaxedClusterTransfer {
 
       while (found_good_swap && transaction_status_ != TransactionStatus::Rejected) {
         auto best = findBestSwapCandidate();
+        TaskClusterSummaryInfo give_cluster_summary{};
         if (best.improvement > 0.0) {
           COMM_LOG(
             ::comm::util::loadBalancerComponent(), normal,
@@ -274,7 +275,6 @@ struct RelaxedClusterTransfer {
             best.dst_rank, best.give_cluster_gid, best.recv_cluster_gid,
             best.this_work_after, best.dst_work_after, best.improvement
           );
-          TaskClusterSummaryInfo give_cluster_summary{};
           if (best.give_cluster_gid != -1) {
             give_cluster_summary = this_rank_info.cluster_summaries.at(best.give_cluster_gid);
           }
@@ -305,11 +305,10 @@ struct RelaxedClusterTransfer {
           ci_r.rank_breakdown = best.this_work_breakdown_after;
           ci_d.rank_breakdown = best.dst_work_breakdown_after;
 
+          // migrateCluster already dropped the local entry
           if (best.give_cluster_gid != -1) {
-            if (auto it = ci_r.cluster_summaries.find(best.give_cluster_gid); it != ci_r.cluster_summaries.end()) {
-              ci_d.cluster_summaries[best.give_cluster_gid] = it->second;
-              ci_r.cluster_summaries.erase(it);
-            }
+            ci_d.cluster_summaries[best.give_cluster_gid] = give_cluster_summary;
+            ci_r.cluster_summaries.erase(best.give_cluster_gid);
           }
           if (best.recv_cluster_gid != -1) {
             if (auto it = ci_d.cluster_summaries.find(best.recv_cluster_gid); it != ci_d.cluster_summaries.end()) {
@@ -336,9 +335,14 @@ struct RelaxedClusterTransfer {
     }
   }
 
+  /// A rank's cluster info as currently known here
+  RankClusterInfo const& rankInfo(int rank) const {
+    return cluster_info_.at(rank);
+  }
+
   /// This rank's incrementally-maintained cluster info
   RankClusterInfo const& thisRankInfo() const {
-    return cluster_info_.at(comm_.getRank());
+    return rankInfo(comm_.getRank());
   }
 
   void migrateCluster(

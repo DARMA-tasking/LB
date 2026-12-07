@@ -50,6 +50,7 @@
 
 #include "test_parallel_harness.h"
 
+#include <vt-lb/algo/temperedlb/clustering.h>
 #include <vt-lb/algo/temperedlb/configuration.h>
 #include <vt-lb/algo/temperedlb/relaxed_cluster_transfer.h>
 #include <vt-lb/algo/temperedlb/statistics.h>
@@ -558,6 +559,67 @@ TEST_F(TestClusterBookkeeping, strict_rejects_when_the_pair_maximum_rises) {
   using Strict = StrictClusterTransfer<comm::CommMPI>;
 
   EXPECT_FALSE(Strict::pairImproves(100.0, 60.0, 90.0, 130.0));
+}
+
+namespace {
+
+/// A clusterer holding whatever clusters are added to it
+struct FixedClusterer : Clusterer {
+  void compute() override { }
+};
+
+// Rank 0 gives its only cluster to an emptier rank 1. Sending the cluster drops
+// it from rank 0's summaries before the transfer completes, so the summary has
+// to be kept aside for rank 0's view of rank 1.
+template <typename TransferT>
+void expectGivenClusterAppearsAtDestination(comm::CommMPI& comm) {
+  auto const this_rank = comm.getRank();
+
+  Configuration config;
+  PhaseData pd(this_rank);
+  FixedClusterer clusterer;
+  if (this_rank == 0) {
+    pd.addTask(Task{10, 0, 0, true, TaskMemory{}, 30.0});
+    clusterer.addCluster({10}, 1);
+  }
+
+  std::unordered_map<int, RankClusterInfo> info;
+  info[0] = makeLoadOnlyRankInfo(100.0, {{1, 30.0}});
+  info[1] = makeLoadOnlyRankInfo(20.0, {});
+
+  // Above average only on rank 0, so the relaxed transfer acts there alone
+  Statistics stats;
+  stats.avg = 60.0;
+  stats.max = 100.0;
+
+  TransferT transfer(comm, pd, config, &clusterer, 1000, info, stats);
+  transfer.run();
+
+  if (this_rank == 0) {
+    EXPECT_EQ(transfer.thisRankInfo().cluster_summaries.count(1), 0u);
+    ASSERT_EQ(transfer.rankInfo(1).cluster_summaries.count(1), 1u);
+    EXPECT_DOUBLE_EQ(
+      transfer.rankInfo(1).cluster_summaries.at(1).cluster_load, 30.0
+    );
+  } else {
+    EXPECT_EQ(transfer.thisRankInfo().cluster_summaries.count(1), 1u);
+  }
+}
+
+} // namespace
+
+TEST_F(TestClusterBookkeeping, strict_records_the_given_cluster_at_its_destination) {
+  if (comm.numRanks() != 2) {
+    GTEST_SKIP() << "fixture is written for exactly two ranks";
+  }
+  expectGivenClusterAppearsAtDestination<StrictClusterTransfer<comm::CommMPI>>(comm);
+}
+
+TEST_F(TestClusterBookkeeping, relaxed_records_the_given_cluster_at_its_destination) {
+  if (comm.numRanks() != 2) {
+    GTEST_SKIP() << "fixture is written for exactly two ranks";
+  }
+  expectGivenClusterAppearsAtDestination<RelaxedClusterTransfer<comm::CommMPI>>(comm);
 }
 
 } // end namespace vt_lb::tests::unit

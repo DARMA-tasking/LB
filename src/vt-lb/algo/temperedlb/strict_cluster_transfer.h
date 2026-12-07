@@ -539,6 +539,8 @@ struct StrictClusterTransfer {
     }
 
     pending_candidate_ = best;
+    // migrateCluster drops the local entry, so keep it for the destination view
+    pending_give_summary_ = give_cluster_summary;
     active_lock_request_->waiting_for_grant = false;
     active_lock_request_->waiting_for_transaction = true;
     transaction_status_ = TransactionStatus::Pending;
@@ -787,13 +789,8 @@ struct StrictClusterTransfer {
       ci_d.rank_breakdown = best.dst_work_breakdown_after;
 
       if (best.give_cluster_gid != -1) {
-        if (
-          auto it = ci_r.cluster_summaries.find(best.give_cluster_gid);
-          it != ci_r.cluster_summaries.end()
-        ) {
-          ci_d.cluster_summaries[best.give_cluster_gid] = it->second;
-          ci_r.cluster_summaries.erase(it);
-        }
+        ci_d.cluster_summaries[best.give_cluster_gid] = pending_give_summary_;
+        ci_r.cluster_summaries.erase(best.give_cluster_gid);
       }
 
       if (best.recv_cluster_gid != -1) {
@@ -948,6 +945,7 @@ private:
   std::optional<ActiveLockRequest> active_lock_request_;
   std::optional<DeferredGrant> deferred_grant_;
   std::optional<Candidate> pending_candidate_;
+  TaskClusterSummaryInfo pending_give_summary_ = {};
   std::uint64_t next_lock_sequence_ = 1;
   Configuration const& config_;
 };

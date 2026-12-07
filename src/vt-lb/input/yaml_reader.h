@@ -64,6 +64,8 @@ struct YAMLReader {
   std::string parseJSONRankPath();
   int parsePhaseID();
   vt_lb::DriverAlgoEnum parseAlgorithm();
+  /// Memory each rank may use, in bytes, if the configuration sets a limit
+  std::optional<double> parseRankMaxMemoryBytes();
 
 private:
   template<typename T>

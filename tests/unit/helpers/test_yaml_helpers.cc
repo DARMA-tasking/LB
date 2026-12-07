@@ -172,6 +172,29 @@ TEST_F(TestYamlHelpers, test_read_yaml_config_incomplete) {
   EXPECT_DOUBLE_EQ(lb_config.converge_tolerance_, base_config.converge_tolerance_);
 }
 
+TEST_F(TestYamlHelpers, test_read_rank_max_memory_bytes) {
+  using namespace vt_lb::input;
+
+  YAMLReader with_limit;
+  with_limit.loadYamlString(R"(configuration:
+  work_model:
+    memory_info:
+      has_mem_info: true
+      rank_max_memory_bytes: 1048576)");
+  EXPECT_EQ(with_limit.parseRankMaxMemoryBytes(), 1048576.0);
+
+  YAMLReader without_memory_info;
+  without_memory_info.loadYamlString(R"(configuration:
+  work_model:
+    parameters:
+      rank_alpha: 1.0)");
+  EXPECT_EQ(without_memory_info.parseRankMaxMemoryBytes(), std::nullopt);
+
+  YAMLReader without_configuration;
+  without_configuration.loadYamlString(R"(algorithm: TemperedLB)");
+  EXPECT_EQ(without_configuration.parseRankMaxMemoryBytes(), std::nullopt);
+}
+
 TEST_F(TestYamlHelpers, test_read_yaml_config_typo) {
   using namespace vt_lb::input;
   YAMLReader reader;

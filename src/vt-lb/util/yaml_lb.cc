@@ -48,6 +48,7 @@
 #include <vt-lb/algo/driver/driver.h>
 
 #include <filesystem>
+#include <limits>
 
 namespace fs = std::filesystem;
 
@@ -79,7 +80,12 @@ void YAML_LB::loadAndRun(std::string const& in_filename, ::comm::CommMPI& comm) 
   phase_data->setRank(comm.getRank());
 
   auto lb_config = yaml_reader.parseLBConfig(comm.numRanks());
-  phase_data->setRankMaxMemoryAvailable(lb_config.work_model_.rank_max_memory_bytes);
+  // The input data carries no memory limit, so without one a rank is unconstrained
+  phase_data->setRankMaxMemoryAvailable(
+    yaml_reader.parseRankMaxMemoryBytes().value_or(
+      std::numeric_limits<double>::infinity()
+    )
+  );
 
   std::printf("%d: Running algorithm %d on '%s' (phase=%d)\n", rank, static_cast<int>(algo),
               maybe_file->c_str(), phase_id);

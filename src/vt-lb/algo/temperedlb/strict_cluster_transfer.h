@@ -44,12 +44,9 @@
 #if !defined INCLUDED_VT_LB_ALGO_TEMPEREDLB_STRICT_CLUSTER_TRANSFER_H
 #define INCLUDED_VT_LB_ALGO_TEMPEREDLB_STRICT_CLUSTER_TRANSFER_H
 
+#include <vt-lb/algo/temperedlb/cluster_transfer_base.h>
 #include <vt-lb/algo/temperedlb/transfer.h>
-#include <vt-lb/model/PhaseData.h>
 #include <comm/comm/comm_traits.h>
-#include <vt-lb/algo/temperedlb/work_model.h>
-#include <vt-lb/algo/temperedlb/configuration.h>
-#include <vt-lb/algo/temperedlb/cluster_summarizer.h>
 #include <vt-lb/util/assert.h>
 #include <comm/util/logging.h>
 
@@ -62,13 +59,14 @@
 namespace vt_lb::algo::temperedlb {
 
 template <COMM_COMMUNICATOR CommT>
-struct StrictClusterTransfer {
+struct StrictClusterTransfer : ClusterTransferBase {
 #if !COMM_HAS_CONCEPTS
   static_assert(comm::Communicator<CommT>, "CommT must satisfy the communicator interface");
 #endif
 
   using ThisType = StrictClusterTransfer<CommT>;
   using HandleType = typename CommT::template HandleType<ThisType>;
+  using Candidate = SwapCandidate;
 
   StrictClusterTransfer(
     CommT& comm,
@@ -77,41 +75,12 @@ struct StrictClusterTransfer {
     Clusterer* clusterer,
     int global_max_clusters,
     std::unordered_map<int, RankClusterInfo> const& cluster_info
-  ) : comm_(comm.clone()),
-      handle_(comm_.template registerInstanceCollective<ThisType>(this)),
-      pd_(pd),
-      clusterer_(clusterer),
-      cluster_info_(cluster_info),
-      config_(config)
-  {
-    if (clusterer_) {
-      clusterer_->remapClusterIDs(
-        ClusterSummarizerUtil::buildLocalToGlobalClusterIDMap(
-          comm_.getRank(), global_max_clusters, clusterer_->clusters()
-        )
-      );
-    }
-  }
-
-  struct Candidate {
-    int dst_rank = -1;
-    int give_cluster_gid = -1;
-    int recv_cluster_gid = -1;
-    double this_work_before = 0.0;
-    double this_work_after = 0.0;
-    WorkBreakdown this_work_breakdown_after = {};
-    double dst_work_before = 0.0;
-    double dst_work_after = 0.0;
-    WorkBreakdown dst_work_breakdown_after = {};
-    /// How much the pair's maximum work drops
-    double improvement = 0.0;
-    /// How much the pair's total work drops, the tie-break among plateau moves
-    double total_improvement = 0.0;
-
-    bool isImproving() const {
-      return improvement > 0.0 or (improvement == 0.0 and total_improvement > 0.0);
-    }
-  };
+  ) : ClusterTransferBase(
+        comm.getRank(), pd, config, clusterer, global_max_clusters, cluster_info
+      ),
+      comm_(comm.clone()),
+      handle_(comm_.template registerInstanceCollective<ThisType>(this))
+  { }
 
   struct LockToken {
     int requester_rank = -1;
@@ -186,82 +155,6 @@ struct StrictClusterTransfer {
     return src_after + dst_after < src_before + dst_before;
   }
 
-  Candidate evaluateSwapCandidate(
-    int this_rank,
-    RankClusterInfo const& this_rank_info,
-    RankUpdateContext const& this_ctx,
-    int dst_rank,
-    RankClusterInfo const& dst_info,
-    RankUpdateContext const& dst_ctx,
-    std::unordered_map<int, double> const& before_work,
-    int give_gid,
-    int recv_gid
-  ) const {
-    Candidate c{};
-    c.dst_rank = dst_rank;
-    c.give_cluster_gid = give_gid;
-    c.recv_cluster_gid = recv_gid;
-
-    auto const& local_cluster_summaries = this_rank_info.cluster_summaries;
-
-    TaskClusterSummaryInfo to_add_this{};
-    TaskClusterSummaryInfo to_remove_this{};
-    TaskClusterSummaryInfo to_add_dst{};
-    TaskClusterSummaryInfo to_remove_dst{};
-
-    if (give_gid != -1) {
-      to_remove_this = to_add_dst = local_cluster_summaries.at(give_gid);
-    }
-    if (recv_gid != -1) {
-      to_add_this = to_remove_dst = dst_info.cluster_summaries.at(recv_gid);
-    }
-
-    if (
-      config_.hasMemoryInfo() and
-      not WorkModelCalculator::checkMemoryFitUpdate(
-        config_, this_ctx, this_rank_info, to_add_this, to_remove_this
-      )
-    ) {
-      c.improvement = -std::numeric_limits<double>::infinity();
-      return c;
-    }
-
-    if (
-      config_.hasMemoryInfo() and
-      not WorkModelCalculator::checkMemoryFitUpdate(
-        config_, dst_ctx, dst_info, to_add_dst, to_remove_dst
-      )
-    ) {
-      c.improvement = -std::numeric_limits<double>::infinity();
-      return c;
-    }
-
-    c.this_work_breakdown_after = WorkModelCalculator::computeWorkUpdateSummary(
-      config_, this_ctx, this_rank_info, to_add_this, to_remove_this
-    );
-    c.this_work_after = WorkModelCalculator::computeWork(
-      config_.work_model_, c.this_work_breakdown_after
-    );
-
-    c.dst_work_breakdown_after = WorkModelCalculator::computeWorkUpdateSummary(
-      config_, dst_ctx, dst_info, to_add_dst, to_remove_dst
-    );
-    c.dst_work_after = WorkModelCalculator::computeWork(
-      config_.work_model_, c.dst_work_breakdown_after
-    );
-
-    c.this_work_before = before_work.at(this_rank);
-    c.dst_work_before = before_work.at(dst_rank);
-    double w_max_0 = std::max(c.this_work_before, c.dst_work_before);
-    double w_max_new = std::max(c.this_work_after, c.dst_work_after);
-    c.improvement = w_max_0 - w_max_new;
-    c.total_improvement =
-      (c.this_work_before + c.dst_work_before) -
-      (c.this_work_after + c.dst_work_after);
-
-    return c;
-  }
-
   /**
    * @brief Visit every give/take combination for one destination
    *
@@ -272,8 +165,7 @@ struct StrictClusterTransfer {
   void forEachSwapCandidate(
     int dst_rank, RankClusterInfo const& dst_info, VisitorT&& visit
   ) const {
-    int const this_rank = comm_.getRank();
-    RankClusterInfo const& this_rank_info = cluster_info_.at(this_rank);
+    auto const& this_rank_info = thisRankInfo();
 
     // O(clusters) each; building them per candidate is what made a swap
     // search quadratic in the number of clusters
@@ -281,18 +173,13 @@ struct StrictClusterTransfer {
       WorkModelCalculator::makeRankUpdateContext(this_rank_info);
     auto const dst_ctx = WorkModelCalculator::makeRankUpdateContext(dst_info);
 
-    std::unordered_map<int, double> before_work;
-    before_work[this_rank] = WorkModelCalculator::computeWork(
-      config_.work_model_, this_rank_info.rank_breakdown
-    );
-    before_work[dst_rank] = WorkModelCalculator::computeWork(
-      config_.work_model_, dst_info.rank_breakdown
-    );
+    auto const this_work = rankWork(this_rank_info);
+    auto const dst_work = rankWork(dst_info);
 
     auto evaluate = [&](int give_gid, int recv_gid) {
-      return evaluateSwapCandidate(
-        this_rank, this_rank_info, this_ctx, dst_rank, dst_info, dst_ctx,
-        before_work, give_gid, recv_gid
+      return evaluateSwap(
+        this_ctx, dst_rank, dst_info, dst_ctx, this_work, dst_work, give_gid,
+        recv_gid
       );
     };
 
@@ -314,12 +201,6 @@ struct StrictClusterTransfer {
     }
   }
 
-  /**
-   * @brief The best combination for one destination
-   *
-   * Exhaustive, so it is only run once the destination is locked and its info
-   * is known to be up to date.
-   */
   /// Rank candidates the way pairImproves does: maximum first, then total
   static bool isBetterCandidate(Candidate const& a, Candidate const& b) {
     if (a.improvement != b.improvement) {
@@ -337,13 +218,19 @@ struct StrictClusterTransfer {
     return c;
   }
 
+  /**
+   * @brief The best combination for one destination
+   *
+   * Exhaustive, so it is only run once the destination is locked and its info
+   * is known to be up to date.
+   */
   Candidate findBestSwapCandidateForTarget(
     int dst_rank,
     RankClusterInfo const& dst_info
   ) const {
     auto best = worstCandidate(dst_rank);
 
-    if (dst_rank <= comm_.getRank()) {
+    if (dst_rank <= rank_) {
       return best;
     }
 
@@ -370,7 +257,7 @@ struct StrictClusterTransfer {
   ) const {
     auto found = worstCandidate(dst_rank);
 
-    if (dst_rank <= comm_.getRank()) {
+    if (dst_rank <= rank_) {
       return found;
     }
 
@@ -392,11 +279,9 @@ struct StrictClusterTransfer {
    * exhaustively costing any of them.
    */
   Candidate findSwapTarget() {
-    int const this_rank = this->comm_.getRank();
-
     auto best = worstCandidate(-1);
     for (auto const& [dst_rank, dst_info] : cluster_info_) {
-      if (dst_rank <= this_rank) {
+      if (dst_rank <= rank_) {
         continue;
       }
       auto candidate = screenSwapCandidateForTarget(dst_rank, dst_info);
@@ -474,7 +359,7 @@ struct StrictClusterTransfer {
       "Only one active strict lock request is allowed per rank"
     );
 
-    LockToken token{comm_.getRank(), next_lock_sequence_++};
+    LockToken token{rank_, next_lock_sequence_++};
     active_lock_request_ = ActiveLockRequest{token, dst_rank, false};
     transaction_status_ = TransactionStatus::Pending;
     handle_[dst_rank].template send<&ThisType::requestLock>(token, priority);
@@ -530,7 +415,7 @@ struct StrictClusterTransfer {
     TaskClusterSummaryInfo give_cluster_summary{};
     if (best.give_cluster_gid != -1) {
       give_cluster_summary =
-        cluster_info_.at(comm_.getRank()).cluster_summaries.at(best.give_cluster_gid);
+        thisRankInfo().cluster_summaries.at(best.give_cluster_gid);
     }
 
     pending_candidate_ = best;
@@ -578,25 +463,12 @@ struct StrictClusterTransfer {
     auto request = *iter;
     pending_lock_requests_.erase(iter);
 
-    auto const this_rank = comm_.getRank();
     current_lock_token_ = request.token;
     is_locked_ = true;
 
     handle_[request.token.requester_rank].template send<&ThisType::lockGranted>(
-      request.token,
-      this_rank,
-      cluster_info_.at(this_rank)
+      request.token, rank_, thisRankInfo()
     );
-  }
-
-  /// A rank's cluster info as currently known here
-  RankClusterInfo const& rankInfo(int rank) const {
-    return cluster_info_.at(rank);
-  }
-
-  /// This rank's incrementally-maintained cluster info
-  RankClusterInfo const& thisRankInfo() const {
-    return rankInfo(comm_.getRank());
   }
 
   void migrateCluster(
@@ -609,52 +481,13 @@ struct StrictClusterTransfer {
     double src_work_before = 0.0,
     double src_work_after = 0.0
   ) {
-    vt_lb_assert(
-      clusterer_ != nullptr,
-      "Clusterer must be initialized to migrate clusters"
-    );
-
-    std::vector<model::Task> tasks_to_migrate;
-    std::vector<model::Edge> edges_to_migrate;
-    std::set<model::SharedBlockType> shared_blocks_id_set;
-    std::vector<model::SharedBlock> shared_blocks_to_migrate;
-
+    ClusterPayload payload;
     if (cluster_gid != -1) {
-      for (auto const& [task_id, task_cluster_id] : clusterer_->taskToCluster()) {
-        if (task_cluster_id == cluster_gid) {
-          auto const* task = pd_.getTask(task_id);
-          vt_lb_assert(task != nullptr, "Task must exist locally to migrate");
-          tasks_to_migrate.push_back(*task);
-
-          for (auto& edge : pd_.getCommunicationsRef()) {
-            if (edge.getFrom() == task->getId() || edge.getTo() == task->getId()) {
-              if (edge.getFrom() == task->getId()) {
-                edge.setFromRank(rank);
-              }
-              if (edge.getTo() == task->getId()) {
-                edge.setToRank(rank);
-              }
-              edges_to_migrate.push_back(edge);
-            }
-          }
-
-          for (auto const& sb_id : task->getSharedBlocks()) {
-            if (shared_blocks_id_set.find(sb_id) == shared_blocks_id_set.end()) {
-              shared_blocks_id_set.insert(sb_id);
-              shared_blocks_to_migrate.push_back(*pd_.getSharedBlock(sb_id));
-            }
-          }
-
-          pd_.eraseTask(task->getId());
-        }
-      }
-
-      outgoingCluster(cluster_gid, cluster_gid_summary);
+      payload = extractCluster(rank, cluster_gid, cluster_gid_summary);
     }
 
     handle_[rank].template send<&ThisType::migrationClusterHandler>(
-      comm_.getRank(), token, cluster_gid, cluster_gid_summary,
-      tasks_to_migrate, edges_to_migrate, shared_blocks_to_migrate,
+      rank_, token, cluster_gid, cluster_gid_summary, payload,
       request_cluster_gid, sending_requested_cluster, src_work_before,
       src_work_after
     );
@@ -665,9 +498,7 @@ struct StrictClusterTransfer {
     LockToken token,
     int cluster_gid,
     TaskClusterSummaryInfo cluster_gid_summary,
-    std::vector<model::Task> const& tasks,
-    std::vector<model::Edge> const& edges,
-    std::vector<model::SharedBlock> const& shared_blocks,
+    ClusterPayload const& payload,
     int request_cluster_gid,
     bool sending_requested_cluster,
     double src_work_before,
@@ -680,54 +511,27 @@ struct StrictClusterTransfer {
         src_work_before, src_work_after
       );
 
-    if (accept) {
-      std::vector<model::TaskType> task_ids;
-      for (auto const& task : tasks) {
-        pd_.addTask(task);
-        task_ids.push_back(task.getId());
-      }
-
-      for (auto const& edge : edges) {
-        model::Edge e = edge;
-        if (pd_.getTask(e.getFrom()) != nullptr) {
-          e.setFromRank(comm_.getRank());
-        }
-        if (pd_.getTask(e.getTo()) != nullptr) {
-          e.setToRank(comm_.getRank());
-        }
-        pd_.addCommunication(e);
-      }
-
-      for (auto const& sb : shared_blocks) {
-        if (!pd_.hasSharedBlock(sb.getId())) {
-          pd_.addSharedBlock(sb);
-        }
-      }
-
-      if (cluster_gid != -1) {
-        clusterer_->addCluster(task_ids, cluster_gid);
-        incomingCluster(cluster_gid, cluster_gid_summary);
-      }
-
-      if (request_cluster_gid != -1) {
-        auto iter =
-          cluster_info_.at(this->comm_.getRank()).cluster_summaries.find(
-            request_cluster_gid
-          );
-        vt_lb_assert(
-          iter != cluster_info_.at(this->comm_.getRank()).cluster_summaries.end(),
-          "request_cluster_gid not found in local summaries"
-        );
-        migrateCluster(from_rank, token, request_cluster_gid, iter->second, -1, true);
-      } else if (sending_requested_cluster) {
-        transactionComplete(token, TransactionStatus::Accepted);
-      } else {
-        handle_[from_rank].template send<&ThisType::clusterAccepted>(token, cluster_gid);
-      }
-    } else {
+    if (not accept) {
       handle_[from_rank].template send<&ThisType::sendBackClusterHandler>(
-        token, cluster_gid, cluster_gid_summary, tasks
+        token, cluster_gid, cluster_gid_summary, payload.tasks
       );
+      return;
+    }
+
+    insertCluster(cluster_gid, cluster_gid_summary, payload);
+
+    if (request_cluster_gid != -1) {
+      auto const& summaries = thisRankInfo().cluster_summaries;
+      auto iter = summaries.find(request_cluster_gid);
+      vt_lb_assert(
+        iter != summaries.end(),
+        "request_cluster_gid not found in local summaries"
+      );
+      migrateCluster(from_rank, token, request_cluster_gid, iter->second, -1, true);
+    } else if (sending_requested_cluster) {
+      transactionComplete(token, TransactionStatus::Accepted);
+    } else {
+      handle_[from_rank].template send<&ThisType::clusterAccepted>(token, cluster_gid);
     }
   }
 
@@ -741,24 +545,7 @@ struct StrictClusterTransfer {
     TaskClusterSummaryInfo cluster_gid_summary,
     std::vector<model::Task> const& tasks
   ) {
-    for (auto const& task : tasks) {
-      pd_.addTask(task);
-      for (auto& edge : pd_.getCommunicationsRef()) {
-        if (edge.getFrom() == task.getId() || edge.getTo() == task.getId()) {
-          if (edge.getFrom() == task.getId()) {
-            edge.setFromRank(comm_.getRank());
-          }
-          if (edge.getTo() == task.getId()) {
-            edge.setToRank(comm_.getRank());
-          }
-        }
-      }
-    }
-
-    // A receive-only swap sends nothing, so there is nothing to restore
-    if (cluster_gid != -1) {
-      incomingCluster(cluster_gid, cluster_gid_summary);
-    }
+    restoreCluster(cluster_gid, cluster_gid_summary, tasks);
     transactionComplete(token, TransactionStatus::Rejected);
   }
 
@@ -774,28 +561,7 @@ struct StrictClusterTransfer {
     transaction_status_ = status;
 
     if (status == TransactionStatus::Accepted and pending_candidate_.has_value()) {
-      auto const this_rank = comm_.getRank();
-      auto const& best = *pending_candidate_;
-      auto& ci_r = cluster_info_[this_rank];
-      auto& ci_d = cluster_info_[best.dst_rank];
-
-      ci_r.rank_breakdown = best.this_work_breakdown_after;
-      ci_d.rank_breakdown = best.dst_work_breakdown_after;
-
-      if (best.give_cluster_gid != -1) {
-        ci_d.cluster_summaries[best.give_cluster_gid] = pending_give_summary_;
-        ci_r.cluster_summaries.erase(best.give_cluster_gid);
-      }
-
-      if (best.recv_cluster_gid != -1) {
-        if (
-          auto it = ci_d.cluster_summaries.find(best.recv_cluster_gid);
-          it != ci_d.cluster_summaries.end()
-        ) {
-          ci_r.cluster_summaries[best.recv_cluster_gid] = it->second;
-          ci_d.cluster_summaries.erase(it);
-        }
-      }
+      recordAcceptedSwap(*pending_candidate_, pending_give_summary_);
     }
 
     handle_[active_lock_request_->target_rank].template send<&ThisType::releaseLock>(
@@ -804,44 +570,6 @@ struct StrictClusterTransfer {
     active_lock_request_.reset();
     pending_candidate_.reset();
     tryGrantNextLock();
-  }
-
-  void outgoingCluster(
-    int cluster_gid,
-    TaskClusterSummaryInfo cluster_gid_summary
-  ) {
-    auto& info = cluster_info_[this->comm_.getRank()];
-    auto iter = info.cluster_summaries.find(cluster_gid);
-    vt_lb_assert(
-      iter != info.cluster_summaries.end(),
-      "StrictClusterTransfer::outgoingCluster: cluster_gid not found in local summaries"
-    );
-    // Must be computed against the pre-swap summaries: the calculator reclassifies
-    // edges and shared blocks by comparing local membership before and after
-    auto const new_breakdown = WorkModelCalculator::computeWorkUpdateSummary(
-      config_,
-      info, {}, cluster_gid_summary
-    );
-    info.cluster_summaries.erase(iter);
-    info.rank_breakdown = new_breakdown;
-  }
-
-  void incomingCluster(
-    int cluster_gid,
-    TaskClusterSummaryInfo cluster_gid_summary
-  ) {
-    vt_lb_assert(
-      cluster_gid != -1,
-      "StrictClusterTransfer::incomingCluster: cluster_gid must be a real cluster"
-    );
-    auto& info = cluster_info_[this->comm_.getRank()];
-    // Must be computed against the pre-swap summaries; see outgoingCluster
-    auto const new_breakdown = WorkModelCalculator::computeWorkUpdateSummary(
-      config_,
-      info, cluster_gid_summary, {}
-    );
-    info.cluster_summaries[cluster_gid] = cluster_gid_summary;
-    info.rank_breakdown = new_breakdown;
   }
 
   bool acceptIncomingClusterSwap(
@@ -861,8 +589,7 @@ struct StrictClusterTransfer {
       return false;
     }
 
-    auto const this_rank = this->comm_.getRank();
-    auto const& this_rank_info = cluster_info_.at(this_rank);
+    auto const& this_rank_info = thisRankInfo();
 
     bool contains_cluster =
       this_rank_info.cluster_summaries.find(recv_cluster_gid) !=
@@ -893,9 +620,7 @@ struct StrictClusterTransfer {
 
     // Our own work is the authoritative "before"; the requester's view of it
     // may be stale, which is the whole reason for re-checking here
-    auto const dst_work_before = WorkModelCalculator::computeWork(
-      config_.work_model_, this_rank_info.rank_breakdown
-    );
+    auto const dst_work_before = rankWork(this_rank_info);
     auto const dst_work_after =
       WorkModelCalculator::computeWork(config_.work_model_, new_bd);
 
@@ -927,9 +652,6 @@ struct StrictClusterTransfer {
 private:
   CommT comm_;
   HandleType handle_;
-  model::PhaseData& pd_;
-  Clusterer* clusterer_ = nullptr;
-  std::unordered_map<int, RankClusterInfo> cluster_info_;
   TransactionStatus transaction_status_ = TransactionStatus::Pending;
   bool is_locked_ = false;
   LockToken current_lock_token_ = {};
@@ -939,7 +661,6 @@ private:
   std::optional<Candidate> pending_candidate_;
   TaskClusterSummaryInfo pending_give_summary_ = {};
   std::uint64_t next_lock_sequence_ = 1;
-  Configuration const& config_;
 };
 
 } /* end namespace vt_lb::algo::temperedlb */

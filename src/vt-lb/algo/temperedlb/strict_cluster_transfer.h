@@ -62,12 +62,11 @@
 
 namespace vt_lb::algo::temperedlb {
 
-template <typename CommT>
+template <COMM_COMMUNICATOR CommT>
 struct StrictClusterTransfer {
-  static_assert(
-    comm_traits::CommunicatorTraits<CommT>::is_valid,
-    "CommT must satisfy the communicator interface"
-  );
+#if !COMM_HAS_CONCEPTS
+  static_assert(comm::Communicator<CommT>, "CommT must satisfy the communicator interface");
+#endif
 
   using ThisType = StrictClusterTransfer<CommT>;
   using HandleType = typename CommT::template HandleType<ThisType>;
@@ -130,6 +129,10 @@ struct StrictClusterTransfer {
 
     bool operator==(LockToken const& other) const {
       return requester_rank == other.requester_rank and sequence == other.sequence;
+    }
+
+    bool operator!=(LockToken const& other) const {
+      return not (*this == other);
     }
 
     bool valid() const {

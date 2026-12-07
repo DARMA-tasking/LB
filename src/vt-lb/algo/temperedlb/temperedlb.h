@@ -268,8 +268,8 @@ struct TemperedLB final : baselb::BaseLB {
         );
       }
 
-      auto const& wm = config_.work_model_;
-      if (!(wm.beta == 0.0 && wm.gamma == 0.0 && wm.delta == 0.0)) {
+      // Same gate as runIteration: cluster transfers move tasks with their edges
+      if (config_.usesClusterTransfer()) {
         // Edges might have the wrong rank after transfers, so fix them
         resolveGraphEdges();
 

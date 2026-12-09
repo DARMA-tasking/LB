@@ -73,12 +73,8 @@ struct TaskClusterSummaryInfo {
   std::unordered_map<model::SharedBlockType, model::BytesType> shared_block_bytes_;
   /// @brief Maximum working set size of any task in the cluster
   model::BytesType max_object_working_bytes = 0;
-  /// @brief Maximum working set size of any task outside the cluster on this rank
-  model::BytesType max_object_working_bytes_outside = 0;
   /// @brief Maximum serialized size of any task in the cluster
   model::BytesType max_object_serialized_bytes = 0;
-  /// @brief Maximum serialized size of any task outside the cluster on this rank
-  model::BytesType max_object_serialized_bytes_outside = 0;
   /// @brief Total footprint of the cluster
   model::BytesType cluster_footprint = 0;
 
@@ -92,9 +88,7 @@ struct TaskClusterSummaryInfo {
     s | inter_edges_;
     s | shared_block_bytes_;
     s | max_object_working_bytes;
-    s | max_object_working_bytes_outside;
     s | max_object_serialized_bytes;
-    s | max_object_serialized_bytes_outside;
     s | cluster_footprint;
   }
 };

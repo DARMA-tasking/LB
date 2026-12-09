@@ -48,6 +48,8 @@
 #include <vt-lb/model/Task.h>
 #include <vt-lb/algo/temperedlb/task_cluster_summary_info.h>
 
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace vt_lb::algo::temperedlb {
@@ -160,6 +162,55 @@ struct WorkBreakdown {
 };
 
 /**
+ * @struct SharedBlockUse
+ *
+ * @brief How many local clusters reference a shared block, and its size
+ *
+ * Clusters that came from different ranks can reference the same block, so
+ * dropping one cluster does not necessarily free the block.
+ */
+struct SharedBlockUse {
+  model::BytesType bytes = 0;
+  int cluster_count = 0;
+};
+
+/**
+ * @struct RankTaskMax
+ *
+ * @brief The two largest per-cluster maxima, so one cluster can be excluded
+ */
+struct RankTaskMax {
+  double first = 0.0;
+  double second = 0.0;
+  /// @brief Cluster holding the largest value; -1 for unclustered tasks
+  int first_gid = -1;
+
+  void add(int gid, double value);
+
+  /// @brief The rank's maximum without the given cluster's tasks
+  double excluding(int gid) const;
+};
+
+/**
+ * @struct RankUpdateContext
+ *
+ * @brief Per-rank state reused across many candidate evaluations
+ *
+ * These depend only on the rank, not on the clusters being considered, so a
+ * swap search builds them once rather than once per candidate.
+ */
+struct RankUpdateContext {
+  /// @brief Global IDs of the clusters currently on the rank
+  std::unordered_set<int> local_clusters;
+  /// @brief Shared blocks currently on the rank, with their sizes
+  std::unordered_map<model::SharedBlockType, SharedBlockUse> shared_blocks;
+  /// @brief Largest task working size on the rank, by cluster
+  RankTaskMax max_working;
+  /// @brief Largest task serialized size on the rank, by cluster
+  RankTaskMax max_serialized;
+};
+
+/**
  * @struct WorkModelCalculator
  *
  * @brief Calculator for computing work from scratch or incrementally
@@ -223,9 +274,65 @@ struct WorkModelCalculator {
    * @return The new work breakdown
    */
   static WorkBreakdown computeWorkUpdateSummary(
-    RankClusterInfo rank_cluster_info,
-    TaskClusterSummaryInfo to_add,
-    TaskClusterSummaryInfo to_remove
+    Configuration const& config,
+    RankClusterInfo const& rank_cluster_info,
+    TaskClusterSummaryInfo const& to_add,
+    TaskClusterSummaryInfo const& to_remove
+  );
+
+  /**
+   * @brief Build the reusable per-rank context for update calculations
+   *
+   * @param rank_cluster_info The rank cluster info
+   *
+   * @return The context
+   */
+  static RankUpdateContext makeRankUpdateContext(
+    RankClusterInfo const& rank_cluster_info
+  );
+
+  /// @brief As computeWorkUpdateSummary, reusing a prebuilt rank context
+  static WorkBreakdown computeWorkUpdateSummary(
+    Configuration const& config,
+    RankUpdateContext const& ctx,
+    RankClusterInfo const& rank_cluster_info,
+    TaskClusterSummaryInfo const& to_add,
+    TaskClusterSummaryInfo const& to_remove
+  );
+
+  /// @brief As computeMemoryUpdateSummary, reusing a prebuilt rank context
+  static MemoryBreakdown computeMemoryUpdateSummary(
+    Configuration const& config,
+    RankUpdateContext const& ctx,
+    RankClusterInfo const& rank_cluster_info,
+    TaskClusterSummaryInfo const& to_add,
+    TaskClusterSummaryInfo const& to_remove
+  );
+
+  /// @brief As checkMemoryFitUpdate, reusing a prebuilt rank context
+  static bool checkMemoryFitUpdate(
+    Configuration const& config,
+    RankUpdateContext const& ctx,
+    RankClusterInfo const& rank_cluster_info,
+    TaskClusterSummaryInfo const& to_add,
+    TaskClusterSummaryInfo const& to_remove
+  );
+
+  /**
+   * @brief Compute the memory breakdown after adding/removing cluster summaries
+   *
+   * @param config The configuration
+   * @param rank_cluster_info The rank cluster info
+   * @param to_add The cluster of tasks to add
+   * @param to_remove The cluster of tasks to remove
+   *
+   * @return The new memory breakdown
+   */
+  static MemoryBreakdown computeMemoryUpdateSummary(
+    Configuration const& config,
+    RankClusterInfo const& rank_cluster_info,
+    TaskClusterSummaryInfo const& to_add,
+    TaskClusterSummaryInfo const& to_remove
   );
 
   /**
@@ -248,16 +355,14 @@ struct WorkModelCalculator {
    * @param rank_cluster_info The rank cluster info
    * @param to_add The cluster of tasks to add
    * @param to_remove The cluster of tasks to remove
-   * @param rank_available_memory The available memory on the rank
    *
    * @return True if it fits, false otherwise
    */
   static bool checkMemoryFitUpdate(
     Configuration const& config,
-    RankClusterInfo rank_cluster_info,
-    TaskClusterSummaryInfo to_add,
-    TaskClusterSummaryInfo to_remove,
-    double rank_available_memory
+    RankClusterInfo const& rank_cluster_info,
+    TaskClusterSummaryInfo const& to_add,
+    TaskClusterSummaryInfo const& to_remove
   );
 
   /**

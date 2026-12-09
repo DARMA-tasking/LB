@@ -66,6 +66,7 @@
 #include <vt-lb/algo/temperedlb/transfer.h>
 #include <vt-lb/algo/temperedlb/basic_transfer.h>
 #include <vt-lb/algo/temperedlb/relaxed_cluster_transfer.h>
+#include <vt-lb/algo/temperedlb/strict_cluster_transfer.h>
 #include <vt-lb/algo/temperedlb/statistics.h>
 #include <vt-lb/algo/temperedlb/graph_edge_resolver.h>
 
@@ -121,6 +122,39 @@ struct TemperedLB final : baselb::BaseLB {
         clusterBasedOnCommunication();
       } else if (config_.cluster_based_on_shared_blocks_) {
         clusterBasedOnSharedBlocks();
+      }
+    }
+  }
+
+  /**
+   * @brief Record the memory held by tasks that belong to no cluster
+   *
+   * A pinned task keeps its blocks and its working and serialized sizes on this
+   * rank whatever the clusters do, so the memory model has to keep counting
+   * them or a rank looks emptier than it is.
+   */
+  void collectUnclusteredMemory(RankClusterInfo& info) const {
+    auto const* clusterer = getClusterer();
+    auto const& pd = this->getPhaseData();
+
+    for (auto const& [task_id, task] : pd.getTasksMap()) {
+      if (clusterer != nullptr and clusterer->taskToCluster().count(task_id) > 0) {
+        continue;
+      }
+      for (auto const& sb : task.getSharedBlocks()) {
+        if (auto const* block = pd.getSharedBlock(sb); block != nullptr) {
+          info.unclustered_shared_blocks[sb] = block->getSize();
+        }
+      }
+      if (config_.hasTaskWorkingMemoryInfo()) {
+        info.unclustered_max_working_bytes = std::max(
+          info.unclustered_max_working_bytes, task.getMemory().getWorking()
+        );
+      }
+      if (config_.hasTaskSerializedMemoryInfo()) {
+        info.unclustered_max_serialized_bytes = std::max(
+          info.unclustered_max_serialized_bytes, task.getMemory().getSerialized()
+        );
       }
     }
   }
@@ -234,8 +268,8 @@ struct TemperedLB final : baselb::BaseLB {
         );
       }
 
-      auto const& wm = config_.work_model_;
-      if (!(wm.beta == 0.0 && wm.gamma == 0.0 && wm.delta == 0.0)) {
+      // Same gate as runIteration: cluster transfers move tasks with their edges
+      if (config_.usesClusterTransfer()) {
         // Edges might have the wrong rank after transfers, so fix them
         resolveGraphEdges();
 
@@ -314,8 +348,7 @@ struct TemperedLB final : baselb::BaseLB {
       "temperedlb_full_graph_trial" + std::to_string(trial) + "_iter" + std::to_string(iter)
     );
 
-    auto& wm = config_.work_model_;
-    if (wm.beta == 0.0 && wm.gamma == 0.0 && wm.delta == 0.0) {
+    if (not config_.usesClusterTransfer()) {
       auto rank_info = RankInfo{total_work, config_.work_model_.rank_alpha};
       auto info = runInformationPropagation(rank_info);
       COMM_LOG(::comm::util::loadBalancerComponent(), normal, "runTrial: gathered load info from {} ranks\n", info.size());
@@ -353,10 +386,12 @@ struct TemperedLB final : baselb::BaseLB {
       auto rank_info = RankClusterInfo{
         local_summary,
         this->getPhaseData().getRankFootprintBytes(),
+        this->getPhaseData().getRankMaxMemoryAvailable(),
         config_.work_model_.rank_alpha,
         work_breakdown,
         this->getPhaseData().getSharedBlockIdsHomed()
       };
+      collectUnclusteredMemory(rank_info);
       auto info = runInformationPropagation(rank_info);
 
       COMM_LOG(
@@ -365,10 +400,31 @@ struct TemperedLB final : baselb::BaseLB {
         info.size()
       );
 
-      RelaxedClusterTransfer<CommT> transfer(
-        comm_, *phase_data_, config_, clusterer_.get(), global_max_clusters_, info, work_stats
-      );
-      transfer.run();
+      if (
+        config_.cluster_transfer_strategy_ ==
+        ClusterTransferStrategy::StrictSharedBlock
+      ) {
+        vt_lb_assert(
+          config_.cluster_based_on_shared_blocks_,
+          "StrictSharedBlock transfer requires shared-block clustering"
+        );
+        vt_lb_assert(
+          config_.hasMemoryInfo(),
+          "StrictSharedBlock transfer requires memory information"
+        );
+
+        StrictClusterTransfer<CommT> transfer(
+          comm_, *phase_data_, config_, clusterer_.get(), global_max_clusters_,
+          info
+        );
+        transfer.run();
+      } else {
+        RelaxedClusterTransfer<CommT> transfer(
+          comm_, *phase_data_, config_, clusterer_.get(), global_max_clusters_,
+          info, work_stats
+        );
+        transfer.run();
+      }
     }
   }
 

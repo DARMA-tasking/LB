@@ -71,6 +71,7 @@ configuration:
 
   transfer_decisions:
     criterion: Grapevine
+    cluster_transfer_strategy: StrictSharedBlock
     obj_ordering: Arbitrary
     cmf_type: Original
 
@@ -105,6 +106,10 @@ configuration:
   EXPECT_EQ(lb_config.deterministic_, false);
   EXPECT_EQ(lb_config.seed_, 42);
   EXPECT_EQ(lb_config.criterion_, vt_lb::algo::temperedlb::CriterionEnum::Grapevine);
+  EXPECT_EQ(
+    lb_config.cluster_transfer_strategy_,
+    vt_lb::algo::temperedlb::ClusterTransferStrategy::StrictSharedBlock
+  );
   EXPECT_EQ(lb_config.obj_ordering_, vt_lb::algo::temperedlb::TransferUtil::ObjectOrder::Arbitrary);
   EXPECT_EQ(lb_config.cmf_type_, vt_lb::algo::temperedlb::TransferUtil::CMFType::Original);
   EXPECT_DOUBLE_EQ(lb_config.work_model_.rank_alpha, 2.3);
@@ -145,6 +150,9 @@ TEST_F(TestYamlHelpers, test_read_yaml_config_incomplete) {
   EXPECT_EQ(lb_config.deterministic_, base_config.deterministic_);
   EXPECT_EQ(lb_config.seed_, base_config.seed_);
   EXPECT_EQ(lb_config.criterion_, base_config.criterion_);
+  EXPECT_EQ(
+    lb_config.cluster_transfer_strategy_, base_config.cluster_transfer_strategy_
+  );
   EXPECT_EQ(lb_config.obj_ordering_, base_config.obj_ordering_);
   EXPECT_EQ(lb_config.cmf_type_, base_config.cmf_type_);
   EXPECT_DOUBLE_EQ(lb_config.work_model_.rank_alpha, 2.3);
@@ -162,6 +170,29 @@ TEST_F(TestYamlHelpers, test_read_yaml_config_incomplete) {
   EXPECT_EQ(lb_config.visualize_clusters_, base_config.visualize_clusters_);
   EXPECT_EQ(lb_config.visualize_full_graph_, base_config.visualize_full_graph_);
   EXPECT_DOUBLE_EQ(lb_config.converge_tolerance_, base_config.converge_tolerance_);
+}
+
+TEST_F(TestYamlHelpers, test_read_rank_max_memory_bytes) {
+  using namespace vt_lb::input;
+
+  YAMLReader with_limit;
+  with_limit.loadYamlString(R"(configuration:
+  work_model:
+    memory_info:
+      has_mem_info: true
+      rank_max_memory_bytes: 1048576)");
+  EXPECT_EQ(with_limit.parseRankMaxMemoryBytes(), 1048576.0);
+
+  YAMLReader without_memory_info;
+  without_memory_info.loadYamlString(R"(configuration:
+  work_model:
+    parameters:
+      rank_alpha: 1.0)");
+  EXPECT_EQ(without_memory_info.parseRankMaxMemoryBytes(), std::nullopt);
+
+  YAMLReader without_configuration;
+  without_configuration.loadYamlString(R"(algorithm: TemperedLB)");
+  EXPECT_EQ(without_configuration.parseRankMaxMemoryBytes(), std::nullopt);
 }
 
 TEST_F(TestYamlHelpers, test_read_yaml_config_typo) {

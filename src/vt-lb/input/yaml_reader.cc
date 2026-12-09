@@ -124,6 +124,34 @@ vt_lb::DriverAlgoEnum YAMLReader::parseAlgorithm() {
   throw std::runtime_error("Could not find algorithm type");
 }
 
+std::optional<double> YAMLReader::parseRankMaxMemoryBytes() {
+  if (yaml_ == nullptr) {
+    throw std::runtime_error("YAML not loaded");
+  }
+
+  // Missing keys must be tested before IsMap(), which throws on them
+  auto const& root = *yaml_;
+  auto const isMap = [](YAML::Node const& node) {
+    return node and node.IsMap();
+  };
+  if (not isMap(root["configuration"])) {
+    return std::nullopt;
+  }
+  auto const& config = root["configuration"];
+  if (not isMap(config["work_model"])) {
+    return std::nullopt;
+  }
+  auto const& work_model = config["work_model"];
+  if (not isMap(work_model["memory_info"])) {
+    return std::nullopt;
+  }
+  auto const& mem_info = work_model["memory_info"];
+  if (not mem_info["rank_max_memory_bytes"]) {
+    return std::nullopt;
+  }
+  return get_value<double>(mem_info, "rank_max_memory_bytes");
+}
+
 vt_lb::algo::temperedlb::Configuration YAMLReader::parseLBConfig(int num_ranks) {
   if (yaml_ == nullptr) {
     throw std::runtime_error("YAML not loaded");
@@ -164,6 +192,21 @@ vt_lb::algo::temperedlb::Configuration YAMLReader::parseLBConfig(int num_ranks) 
         } else {
           fmt::print("Unknown criterion type: '{}'\n", crit_str);
           throw std::runtime_error("Unknown criterion type");
+        }
+      }
+      if (td["cluster_transfer_strategy"]) {
+        std::string strategy_str = get_value<std::string>(td, "cluster_transfer_strategy");
+        if (strategy_str == "Relaxed") {
+          config.cluster_transfer_strategy_ =
+            algo::temperedlb::ClusterTransferStrategy::Relaxed;
+        } else if (strategy_str == "StrictSharedBlock") {
+          config.cluster_transfer_strategy_ =
+            algo::temperedlb::ClusterTransferStrategy::StrictSharedBlock;
+        } else {
+          fmt::print(
+            "Unknown cluster transfer strategy: '{}'\n", strategy_str
+          );
+          throw std::runtime_error("Unknown cluster transfer strategy");
         }
       }
       if (td["obj_ordering"]) {

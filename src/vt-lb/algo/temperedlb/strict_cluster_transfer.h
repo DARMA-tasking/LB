@@ -621,8 +621,7 @@ struct StrictClusterTransfer : ClusterTransferBase {
     // Our own work is the authoritative "before"; the requester's view of it
     // may be stale, which is the whole reason for re-checking here
     auto const dst_work_before = rankWork(this_rank_info);
-    auto const dst_work_after =
-      WorkModelCalculator::computeWork(config_.work_model_, new_bd);
+    auto const dst_work_after = rankWork(this_rank_info, new_bd);
 
     bool const accept = pairImproves(
       src_work_before, src_work_after, dst_work_before, dst_work_after

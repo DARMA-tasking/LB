@@ -124,6 +124,9 @@ struct ClusterTransferBase {
 
 protected:
   double rankWork(RankClusterInfo const& info) const;
+  double rankWork(
+    RankClusterInfo const& info, WorkBreakdown const& breakdown
+  ) const;
 
   /**
    * @brief Cost a swap from both sides; a -1 gid means nothing moves that way

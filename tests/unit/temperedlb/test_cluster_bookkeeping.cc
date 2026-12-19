@@ -100,12 +100,13 @@ RankClusterInfo makeRankInfo() {
   return info;
 }
 
-// Clusters carrying load only. With beta/gamma/delta at their defaults the work
-// model reduces to the compute term, so a transfer's value is the net load moved.
+// With beta/gamma/delta at their defaults, work is load times the rank's alpha.
 RankClusterInfo makeLoadOnlyRankInfo(
-  double compute, std::vector<std::pair<int, double>> const& clusters
+  double compute, std::vector<std::pair<int, double>> const& clusters,
+  double rank_alpha = 1.0
 ) {
   RankClusterInfo info;
+  info.rank_alpha = rank_alpha;
   for (auto const& [gid, load] : clusters) {
     TaskClusterSummaryInfo summary;
     summary.cluster_id = gid;
@@ -303,6 +304,54 @@ TEST_F(TestClusterBookkeeping, strict_send_back_restores_a_real_cluster) {
 
   EXPECT_EQ(transfer.thisRankInfo().cluster_summaries.count(1), 1u);
   expectBreakdownEq(transfer.thisRankInfo().rank_breakdown, expected);
+}
+
+TEST_F(TestClusterBookkeeping, relaxed_applies_peer_alpha_only_to_compute) {
+  auto const this_rank = comm.getRank();
+  auto const dst_rank = this_rank + 1;
+  auto const local = makeLoadOnlyRankInfo(100.0, {{1, 20.0}});
+  auto remote = makeLoadOnlyRankInfo(40.0, {}, 2.0);
+  remote.rank_breakdown.inter_node_recv_comm = 20.0;
+
+  Configuration config;
+  config.work_model_.beta = 0.5;
+  PhaseData pd(this_rank);
+  RelaxedClusterTransfer<comm::CommMPI> transfer(
+    comm, pd, config, nullptr, 1000,
+    {{this_rank, local}, {dst_rank, remote}}, Statistics{}
+  );
+
+  // The peer pays twice as much for compute plus a fixed 10 for communication.
+  // Using our alpha would make this give look like a 20-unit improvement.
+  auto const best = transfer.findBestSwapCandidate();
+  EXPECT_DOUBLE_EQ(best.dst_work_before, 90.0);
+  EXPECT_DOUBLE_EQ(best.dst_work_after, 130.0);
+  EXPECT_DOUBLE_EQ(best.improvement, -30.0);
+}
+
+TEST_F(TestClusterBookkeeping, strict_finds_a_give_to_a_faster_peer) {
+  auto const this_rank = comm.getRank();
+  auto const dst_rank = this_rank + 1;
+  Configuration config;
+  config.work_model_.rank_alpha = 2.0;
+  auto const local = makeLoadOnlyRankInfo(
+    50.0, {{1, 10.0}}, config.work_model_.rank_alpha
+  );
+  auto const remote = makeLoadOnlyRankInfo(60.0, {});
+
+  PhaseData pd(this_rank);
+  StrictClusterTransfer<comm::CommMPI> transfer(
+    comm, pd, config, nullptr, 1000, {{this_rank, local}, {dst_rank, remote}}
+  );
+
+  // The peer has more load but less work. Both the screen and the exhaustive
+  // search should see that giving 10 changes the pair from (100, 60) to (80, 70).
+  EXPECT_EQ(transfer.findSwapTarget().dst_rank, dst_rank);
+  auto const best = transfer.findBestSwapCandidateForTarget(dst_rank, remote);
+  EXPECT_DOUBLE_EQ(best.this_work_after, 80.0);
+  EXPECT_DOUBLE_EQ(best.dst_work_after, 70.0);
+  EXPECT_DOUBLE_EQ(best.improvement, 20.0);
+  EXPECT_DOUBLE_EQ(best.total_improvement, 10.0);
 }
 
 TEST_F(TestClusterBookkeeping, strict_finds_a_give_and_take_swap) {

@@ -308,7 +308,7 @@ struct TemperedLB final : baselb::BaseLB {
 
   void runIteration(int trial, int iter) {
     double total_load = computeLoad();
-    auto load_stats = computeStatistics(total_load, "Compute Load");
+    computeStatistics(total_load, "Compute Load");
 
     auto work_breakdown = WorkModelCalculator::computeWorkBreakdown(
       this->getPhaseData(), config_
@@ -349,7 +349,7 @@ struct TemperedLB final : baselb::BaseLB {
     );
 
     if (not config_.usesClusterTransfer()) {
-      auto rank_info = RankInfo{total_work, config_.work_model_.rank_alpha};
+      auto rank_info = RankInfo{total_load, config_.work_model_.rank_alpha};
       auto info = runInformationPropagation(rank_info);
       COMM_LOG(::comm::util::loadBalancerComponent(), normal, "runTrial: gathered load info from {} ranks\n", info.size());
       BasicTransfer<CommT> transfer(comm_, *phase_data_, info, work_stats);
@@ -360,7 +360,7 @@ struct TemperedLB final : baselb::BaseLB {
         config_.obj_ordering_,
         config_.criterion_,
         config_.deterministic_,
-        load_stats.avg,
+        work_stats.avg,
         gen_select_,
         seed_
       );

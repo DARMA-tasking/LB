@@ -207,7 +207,7 @@ struct BasicTransfer final : Transferer<CommT> {
       "BasicTransfer::acceptIncomingTask: current load={} task load={} total load={} max={}\n",
       cur_load.load, task.getLoad(), cur_load.load + task.getLoad(), stats_.max
     );
-    if ((cur_load.load + task.getLoad()) * cur_load.rank_alpha > stats_.max) {
+    if (cur_load.workWithTask(task.getLoad()) > stats_.max) {
       return false;
     } else {
       cur_load.load += task.getLoad();

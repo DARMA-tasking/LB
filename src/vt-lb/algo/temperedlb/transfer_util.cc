@@ -162,7 +162,7 @@ namespace vt_lb::algo::temperedlb {
 ) {
   std::vector<int> under = {};
   for (auto&& elm : load_info) {
-    if (elm.second.load * elm.second.rank_alpha < underloaded_threshold) {
+    if (elm.second.getScaledLoad() < underloaded_threshold) {
       under.push_back(elm.first);
     }
   }
@@ -223,12 +223,13 @@ namespace vt_lb::algo::temperedlb {
       // first find the load of the smallest single object that, if migrated
       // away, could bring this processor's load below the target load
       auto over_avg = this_rank_info.getScaledLoad() - target_max_load;
-      // if no objects are larger than over_avg, then single_obj_load will still
-      // (incorrectly) reflect the total load, which will not be a problem
-      auto single_obj_load = this_rank_info.getScaledLoad();
+      // Keep the sort cutoff in task load units and compare the remaining work.
+      auto single_obj_load = this_rank_info.load;
       for (auto &obj : cur_objs) {
         auto obj_load = obj.second.getLoad();
-        if (obj_load >= over_avg && obj_load < single_obj_load) {
+        auto const remaining = this_rank_info.load - obj_load;
+        if (obj_load < single_obj_load &&
+            this_rank_info.workForLoad(remaining) <= target_max_load) {
           single_obj_load = obj_load;
         }
       }
@@ -281,15 +282,15 @@ namespace vt_lb::algo::temperedlb {
           return left_load > right_load;
         }
       );
-      auto cum_obj_load = this_rank_info.getScaledLoad();
-      auto single_obj_load = cur_objs[ordered_obj_ids[0]].getLoad() * this_rank_info.rank_alpha;
+      // Keep the largest tasks that fit, scaling their combined load once.
+      model::LoadType cum_obj_load = 0.0;
+      auto single_obj_load = this_rank_info.load;
       for (auto obj_id : ordered_obj_ids) {
-        auto this_obj_load = cur_objs[obj_id].getLoad() * this_rank_info.rank_alpha;
-        if (cum_obj_load - this_obj_load < over_avg) {
+        auto this_obj_load = cur_objs[obj_id].getLoad();
+        cum_obj_load += this_obj_load;
+        if (this_rank_info.workForLoad(cum_obj_load) > target_max_load) {
           single_obj_load = this_obj_load;
           break;
-        } else {
-          cum_obj_load -= this_obj_load;
         }
       }
       // now that we found that object, re-sort based on it

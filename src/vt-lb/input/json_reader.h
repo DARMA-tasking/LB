@@ -48,8 +48,9 @@
 
 #include <nlohmann-lb/json.hpp>
 
-#include <string>
 #include <memory>
+#include <optional>
+#include <string>
 
 namespace vt_lb::input {
 
@@ -87,15 +88,22 @@ struct JSONReader {
    */
   void readString(std::string const& in_json_string);
 
+  /// Compute coefficient for this rank, if specified in the file metadata.
+  std::optional<double> parseRankAlpha() const;
+
   /**
-   * \brief Parse the json into vt-tv's data structure Info, with a single rank
-   * filled out
+   * \brief Read one phase for this rank.
    *
    * \param[in] phase the phase to parse
+   * \param[in] default_max_memory_bytes budget when the file has no rank limit
    */
-  std::unique_ptr<model::PhaseData> parse(int phase);
+  std::unique_ptr<model::PhaseData> parse(
+    int phase, model::BytesType default_max_memory_bytes = 0.0
+  );
 
 private:
+  std::optional<double> rankAttribute(char const* key) const;
+
   int rank_ = 0;
   std::unique_ptr<nlohmann::json> json_ = nullptr;
 };

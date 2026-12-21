@@ -74,6 +74,7 @@
 #include <comm/util/logging.h>
 #include <vt-lb/util/assert.h>
 
+#include <array>
 #include <limits>
 #include <random>
 #include <ostream>
@@ -308,7 +309,7 @@ struct TemperedLB final : baselb::BaseLB {
 
   void runIteration(int trial, int iter) {
     double total_load = computeLoad();
-    auto load_stats = computeStatistics(total_load, "Compute Load");
+    computeStatistics(total_load, "Compute Load");
 
     auto work_breakdown = WorkModelCalculator::computeWorkBreakdown(
       this->getPhaseData(), config_
@@ -349,7 +350,7 @@ struct TemperedLB final : baselb::BaseLB {
     );
 
     if (not config_.usesClusterTransfer()) {
-      auto rank_info = RankInfo{total_work, config_.work_model_.rank_alpha};
+      auto rank_info = RankInfo{total_load, config_.work_model_.rank_alpha};
       auto info = runInformationPropagation(rank_info);
       COMM_LOG(::comm::util::loadBalancerComponent(), normal, "runTrial: gathered load info from {} ranks\n", info.size());
       BasicTransfer<CommT> transfer(comm_, *phase_data_, info, work_stats);
@@ -360,7 +361,7 @@ struct TemperedLB final : baselb::BaseLB {
         config_.obj_ordering_,
         config_.criterion_,
         config_.deterministic_,
-        load_stats.avg,
+        work_stats.avg,
         gen_select_,
         seed_
       );
@@ -474,17 +475,15 @@ private:
   Statistics computeStatistics(T quantity, std::string const& name) {
     // Compute min, max, avg of quantity across all ranks
     double local_value = static_cast<double>(quantity);
-    double global_min = 0.0;
-    double global_max = 0.0;
-    double global_sum = 0.0;
+    std::array<double, 3> global_stats{};
+    auto& [global_min, global_max, global_sum] = global_stats;
 
     handle_.reduce(0, MPI_DOUBLE, MPI_MIN, &local_value, &global_min, 1);
     handle_.reduce(0, MPI_DOUBLE, MPI_MAX, &local_value, &global_max, 1);
     handle_.reduce(0, MPI_DOUBLE, MPI_SUM, &local_value, &global_sum, 1);
 
-    handle_.broadcast(0, MPI_DOUBLE, &global_min, 1);
-    handle_.broadcast(0, MPI_DOUBLE, &global_max, 1);
-    handle_.broadcast(0, MPI_DOUBLE, &global_sum, 1);
+    // VT can deliver separate scalar broadcasts out of order.
+    handle_.broadcast(0, MPI_DOUBLE, global_stats.data(), global_stats.size());
 
     double global_avg = global_sum / static_cast<double>(comm_.numRanks());
     double I = 0;

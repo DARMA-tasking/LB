@@ -47,6 +47,27 @@ void expectCMF(
 
 } // namespace
 
+TEST(TestTransferUtil, ordering_is_independent_of_uniform_work_scaling) {
+  using Order = TransferUtil::ObjectOrder;
+  using TaskIds = std::vector<model::TaskType>;
+  model::PhaseData pd(0);
+  for (model::TaskType id : {1, 2, 4, 8}) {
+    pd.addTask(model::Task{id, 0, 0, true, {}, static_cast<double>(id)});
+  }
+
+  // Shedding three units of load takes either the 4-unit task or the
+  // two smallest tasks, regardless of the scale used to measure work.
+  for (double alpha : {0.3, 0.5, 1.0, 2.0}) {
+    SCOPED_TRACE(alpha);
+    RankInfo const rank{15.0, alpha};
+    auto const order = [&](Order policy) {
+      return TransferUtil::orderObjects(policy, pd.getTasksMap(), rank, 12.0 * alpha);
+    };
+    EXPECT_EQ(order(Order::FewestMigrations), (TaskIds{4, 2, 1, 8}));
+    EXPECT_EQ(order(Order::SmallObjects), (TaskIds{2, 1, 4, 8}));
+  }
+}
+
 struct TestTransferUtilCMF : testing::TestWithParam<TransferUtil::CMFType> {};
 
 TEST_P(TestTransferUtilCMF, equal_loads_at_target_are_uniform) {

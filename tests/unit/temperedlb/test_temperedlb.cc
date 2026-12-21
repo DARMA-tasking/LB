@@ -68,6 +68,46 @@
 
 namespace vt_lb::tests::unit {
 
+template <typename CommT>
+struct TestBasicTransfer : TestParallelHarness<CommT> {};
+
+TYPED_TEST_SUITE(TestBasicTransfer, CommTypesForTesting, CommNameGenerator);
+
+TYPED_TEST(TestBasicTransfer, applies_rank_alpha_once) {
+  SET_NUM_NODES_CONSTRAINT(2);
+  using algo::temperedlb::CriterionEnum;
+
+  auto const rank = this->comm.getRank();
+  model::PhaseData pd(rank);
+  if (rank == 0) {
+    pd.addTask(model::Task{1, 0, 0, true, {}, 4.0});
+    pd.addTask(model::Task{2, 0, 0, true, {}, 2.0});
+  } else {
+    pd.addTask(model::Task{3, 1, 1, false, {}, 8.0});
+  }
+
+  // At scale 1, rank 0 has less compute load but more work (12 vs 8).
+  // Grapevine can fill rank 1 to the average (10). Modified Grapevine
+  // can take the first task up to the maximum (12). Scaling both ranks
+  // equally must preserve these decisions.
+  algo::temperedlb::Configuration config(2);
+  config.num_iters_ = 1;
+  for (double scale : {0.3, 0.5, 1.0, 2.0}) {
+    SCOPED_TRACE(scale);
+    config.work_model_.rank_alpha = rank == 0 ? 2.0 * scale : scale;
+    config.criterion_ = CriterionEnum::Grapevine;
+    auto grapevine = runTemperedLB(this->comm, config, pd).final;
+    std::sort(grapevine.at(1).begin(), grapevine.at(1).end());
+    EXPECT_EQ(grapevine.at(0), std::vector<int>{1});
+    EXPECT_EQ(grapevine.at(1), (std::vector<int>{2, 3}));
+
+    config.criterion_ = CriterionEnum::ModifiedGrapevine;
+    auto modified = runTemperedLB(this->comm, config, pd).final;
+    std::sort(modified.at(1).begin(), modified.at(1).end());
+    EXPECT_EQ(modified.at(0), std::vector<int>{2});
+    EXPECT_EQ(modified.at(1), (std::vector<int>{1, 3}));
+  }
+}
 
 // Wrapper that zips a communicator type with a single integer seed
 template <typename CommT, int Seed>

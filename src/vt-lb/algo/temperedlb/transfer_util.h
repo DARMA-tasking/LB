@@ -61,11 +61,20 @@
 namespace vt_lb::algo::temperedlb {
 
 struct RankInfo {
+  /// Unscaled compute load, in the same units as Task::getLoad().
   model::LoadType load = 0.0;
   double rank_alpha = 0.0;
 
+  double workForLoad(model::LoadType compute_load) const {
+    return compute_load * rank_alpha;
+  }
+
   double getScaledLoad() const {
-    return load * rank_alpha;
+    return workForLoad(load);
+  }
+
+  double workWithTask(model::LoadType task_load) const {
+    return workForLoad(load + task_load);
   }
 
   template <typename SerializerT>
@@ -115,13 +124,13 @@ enum struct ClusterTransferStrategy : uint8_t {
 
 struct GrapevineCriterion {
   bool operator()(RankInfo, RankInfo under, model::LoadType obj, model::LoadType avg) const {
-    return !(under.getScaledLoad() + obj * under.rank_alpha > avg);
+    return under.workWithTask(obj) <= avg;
   }
 };
 
 struct ModifiedGrapevineCriterion  {
   bool operator()(RankInfo over, RankInfo under, model::LoadType obj, model::LoadType) const {
-    return obj * under.rank_alpha <= over.getScaledLoad() - under.getScaledLoad();
+    return under.workWithTask(obj) <= over.getScaledLoad();
   }
 };
 

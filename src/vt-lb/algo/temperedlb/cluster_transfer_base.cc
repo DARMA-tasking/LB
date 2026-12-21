@@ -114,7 +114,16 @@ void ClusterTransferBase::incomingCluster(
 }
 
 double ClusterTransferBase::rankWork(RankClusterInfo const& info) const {
-  return WorkModelCalculator::computeWork(config_.work_model_, info.rank_breakdown);
+  return rankWork(info, info.rank_breakdown);
+}
+
+double ClusterTransferBase::rankWork(
+  RankClusterInfo const& info, WorkBreakdown const& breakdown
+) const {
+  // Only the compute coefficient varies by rank.
+  auto model = config_.work_model_;
+  model.rank_alpha = info.rank_alpha;
+  return WorkModelCalculator::computeWork(model, breakdown);
 }
 
 SwapCandidate ClusterTransferBase::evaluateSwap(
@@ -165,16 +174,12 @@ SwapCandidate ClusterTransferBase::evaluateSwap(
   c.this_work_breakdown_after = WorkModelCalculator::computeWorkUpdateSummary(
     config_, this_ctx, this_info, to_add_this, to_remove_this
   );
-  c.this_work_after = WorkModelCalculator::computeWork(
-    config_.work_model_, c.this_work_breakdown_after
-  );
+  c.this_work_after = rankWork(this_info, c.this_work_breakdown_after);
 
   c.dst_work_breakdown_after = WorkModelCalculator::computeWorkUpdateSummary(
     config_, dst_ctx, dst_info, to_add_dst, to_remove_dst
   );
-  c.dst_work_after = WorkModelCalculator::computeWork(
-    config_.work_model_, c.dst_work_breakdown_after
-  );
+  c.dst_work_after = rankWork(dst_info, c.dst_work_breakdown_after);
 
   c.improvement =
     std::max(this_work_before, dst_work_before) -

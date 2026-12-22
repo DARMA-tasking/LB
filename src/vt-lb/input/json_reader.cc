@@ -53,6 +53,7 @@
 #include <fstream>
 #include <iostream>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <optional>
 
@@ -108,7 +109,41 @@ void JSONReader::readString(std::string const& in_json_string) {
   json_ = std::make_unique<json>(std::move(j));
 }
 
-std::unique_ptr<model::PhaseData> JSONReader::parse(int phase) {
+std::optional<double> JSONReader::rankAttribute(char const* key) const {
+  if (not json_) {
+    throw std::runtime_error("JSON not loaded");
+  }
+
+  // Prefer LBDatafile metadata fields, then rank attributes. Some VT writers
+  // wrap the attributes map a second time in rankAttributesToJson().
+  nlohmann::json const* object = json_.get();
+  for (auto const* section : {"metadata", "attributes", "attributes"}) {
+    auto const child = object->find(section);
+    if (child == object->end()) {
+      break;
+    }
+    object = &child.value();
+    auto const value = object->find(key);
+    if (value == object->end()) {
+      continue;
+    }
+    if (not value->is_number() or value->get<double>() < 0.0) {
+      throw std::runtime_error(fmt::format(
+        "Rank {}: '{}' must be a non-negative number", rank_, key
+      ));
+    }
+    return value->get<double>();
+  }
+  return std::nullopt;
+}
+
+std::optional<double> JSONReader::parseRankAlpha() const {
+  return rankAttribute("rank_alpha");
+}
+
+std::unique_ptr<model::PhaseData> JSONReader::parse(
+  int phase, model::BytesType default_max_memory_bytes
+) {
   using json = nlohmann::json;
 
   assert(json_ != nullptr && "Must have valid json");
@@ -311,7 +346,10 @@ std::unique_ptr<model::PhaseData> JSONReader::parse(int phase) {
   }
 
   // Build PhaseData
-  auto pd = std::make_unique<model::PhaseData>();
+  auto pd = std::make_unique<model::PhaseData>(rank_);
+  pd->setRankMaxMemoryAvailable(
+    rankAttribute("rank_max_memory_bytes").value_or(default_max_memory_bytes)
+  );
 
   auto get_id = [](EntityDesc const& e) -> int {
     return e.id.has_value() ? e.id.value() : e.seq_id.value();

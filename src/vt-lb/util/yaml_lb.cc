@@ -47,8 +47,11 @@
 #include <vt-lb/input/json_reader.h>
 #include <vt-lb/algo/driver/driver.h>
 
+#include <fmt/format.h>
+
 #include <filesystem>
 #include <limits>
+#include <stdexcept>
 
 namespace fs = std::filesystem;
 
@@ -76,16 +79,20 @@ void YAML_LB::loadAndRun(std::string const& in_filename, ::comm::CommMPI& comm) 
 
   vt_lb::input::JSONReader json_reader(rank);
   json_reader.readFile(*maybe_file);
-  auto phase_data = json_reader.parse(phase_id);
-  phase_data->setRank(comm.getRank());
+  auto const default_budget = yaml_reader.parseRankMaxMemoryBytes().value_or(
+    std::numeric_limits<model::BytesType>::infinity()
+  );
+  auto phase_data = json_reader.parse(phase_id, default_budget);
+  if (not phase_data) {
+    throw std::runtime_error(fmt::format(
+      "Failed to read phase {} from '{}'", phase_id, *maybe_file
+    ));
+  }
 
   auto lb_config = yaml_reader.parseLBConfig(comm.numRanks());
-  // The input data carries no memory limit, so without one a rank is unconstrained
-  phase_data->setRankMaxMemoryAvailable(
-    yaml_reader.parseRankMaxMemoryBytes().value_or(
-      std::numeric_limits<double>::infinity()
-    )
-  );
+  if (auto const alpha = json_reader.parseRankAlpha()) {
+    lb_config.work_model_.rank_alpha = *alpha;
+  }
 
   std::printf("%d: Running algorithm %d on '%s' (phase=%d)\n", rank, static_cast<int>(algo),
               maybe_file->c_str(), phase_id);

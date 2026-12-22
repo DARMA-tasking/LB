@@ -21,6 +21,9 @@ configuration:
     obj_ordering: Arbitrary
     cmf_type: Original
 
+  # A rank's JSON file can override rank_alpha and rank_max_memory_bytes
+  # independently. Both accept non-negative numbers, including zero.
+  # "metadata": {"rank_alpha": 0.5, "attributes": {"rank_max_memory_bytes": 8589934592}}
   work_model:
     parameters:
       rank_alpha: 1.0
@@ -28,6 +31,7 @@ configuration:
       gamma: 0.0
       delta: 0.0
     memory_info:
+      # rank_max_memory_bytes: 4294967296  # Unlimited if absent from both inputs
       has_mem_info: true
       has_task_serialized_mem_info: true
       has_task_working_mem_info: true

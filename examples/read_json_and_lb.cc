@@ -124,10 +124,12 @@ int main(int argc, char** argv) {
     comm.finalize();
     return 1;
   }
-  phase_data->setRank(comm.getRank());
 
   // Configure TemperedLB (deterministic single trial/iter example)
   vt_lb::algo::temperedlb::Configuration config{comm.numRanks()};
+  if (auto const alpha = reader.parseRankAlpha()) {
+    config.work_model_.rank_alpha = *alpha;
+  }
   config.num_trials_ = 1;
   config.num_iters_ = 8;
   config.cluster_based_on_communication_ = true;
